@@ -25,6 +25,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -37,13 +38,14 @@ import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /**
  * 次日推荐池实现
  *
- * 来源一：趋势池（stock_rising_state.status = 上升），按换手、抗追高、波段位置评分取前 N；
- * 来源二：涨停池（当日首板/二板），排除 ST / 创业 / 科创，按封板时间取前 N；
- * 两类候选都会剔除「未来 riskWindow 天内解禁比例 >= riskMinRatio」的股票。
+ * 5 个来源：连续上涨 / 量价齐升 / 观察池 / 连续上涨带小幅回调 / 首板二板，
+ * 分别读任务5 的固定分组，按入池上限取候选。
+ * 解禁不做硬过滤：未来 30 天最近一笔解禁写 reason；0~15 天额外写 unlockAlert 告警，但仍保留。
  *
  * @author ruoyi
  */
@@ -55,6 +57,11 @@ public class StockRecommendPoolServiceImpl implements IStockRecommendPoolService
     private static final String SOURCE_TREND = "TREND";
     private static final String SOURCE_LIMIT_UP = "LIMIT_UP";
     private static final String SOURCE_LOCKUP_GUIDED = "LOCKUP_GUIDED";
+    private static final String SOURCE_CONTINUOUS_RISE = "CONTINUOUS_RISE";
+    private static final String SOURCE_VOLUME_PRICE = "VOLUME_PRICE";
+    private static final String SOURCE_WATCH = "WATCH";
+    private static final String SOURCE_SMALL_PULLBACK = "SMALL_PULLBACK";
+    private static final String SOURCE_FIRST_SECOND = "FIRST_SECOND";
     private static final String STATUS_UP = "上升";
     private static final Pattern BOARD_PATTERN = Pattern.compile("(\\d+)板$");
     private static final double YI = 100000000d;
@@ -81,7 +88,7 @@ public class StockRecommendPoolServiceImpl implements IStockRecommendPoolService
     @Autowired
     private IStockLockupService stockLockupService;
 
-    @Value("${stock.rising-trend.group-name:趋势上涨选股}")
+    @Value("${stock.recommend-pool.trend-group-name:连续上涨带小幅回调}")
     private String trendGroupName;
 
     @Value("${stock.recommend-pool.group-name:次日推荐池}")
@@ -92,6 +99,21 @@ public class StockRecommendPoolServiceImpl implements IStockRecommendPoolService
 
     @Value("${stock.recommend-pool.limit-up-size:30}")
     private int limitUpSize;
+
+    @Value("${stock.recommend-pool.continuous-size:12}")
+    private int continuousSize;
+
+    @Value("${stock.recommend-pool.volume-price-size:12}")
+    private int volumePriceSize;
+
+    @Value("${stock.recommend-pool.watch-size:10}")
+    private int watchSize;
+
+    @Value("${stock.recommend-pool.small-pullback-size:12}")
+    private int smallPullbackSize;
+
+    @Value("${stock.recommend-pool.first-second-size:20}")
+    private int firstSecondSize;
 
     @Value("${stock.recommend-pool.max-gain-5d:15}")
     private double maxGain5d;
@@ -127,11 +149,11 @@ public class StockRecommendPoolServiceImpl implements IStockRecommendPoolService
     private BigDecimal lockupRiskMinRatio;
 
     /** 解禁引导子信号：窗口开始天数 */
-    @Value("${stock.lockup.guided.window-start-days:5}")
+    @Value("${stock.lockup.guided.window-start-days:10}")
     private int guidedWindowStartDays;
 
     /** 解禁引导子信号：窗口结束天数 */
-    @Value("${stock.lockup.guided.window-end-days:45}")
+    @Value("${stock.lockup.guided.window-end-days:30}")
     private int guidedWindowEndDays;
 
     /** 解禁引导子信号：解禁比例下限 */
@@ -139,8 +161,12 @@ public class StockRecommendPoolServiceImpl implements IStockRecommendPoolService
     private BigDecimal guidedMinRatio;
 
     /** 解禁引导子信号：解禁比例上限 */
-    @Value("${stock.lockup.guided.max-ratio:0.20}")
+    @Value("${stock.lockup.guided.max-ratio:0.10}")
     private BigDecimal guidedMaxRatio;
+
+    /** 解禁引导子信号：最低评分 */
+    @Value("${stock.lockup.guided.min-score:0.78}")
+    private double guidedMinScore;
 
     /** 解禁引导子信号：最多入池数量 */
     @Value("${stock.lockup.guided.size:3}")
@@ -158,26 +184,29 @@ public class StockRecommendPoolServiceImpl implements IStockRecommendPoolService
         {
             dataDate = LocalDate.parse(maxTradeDate);
         }
-        LocalDate targetDate = nextTradingDay(dataDate);
+        // 目标日优先取日K日历中的下一个交易日，能跳过法定节假日；最新一天没有未来K线时退回跳周末
+        String nextTradeDate = stockKlineMapper.selectNextTradeDateAfter(dataDate.toString());
+        LocalDate targetDate = (nextTradeDate == null || nextTradeDate.isEmpty())
+                ? nextTradingDay(dataDate) : LocalDate.parse(nextTradeDate);
         log.info("========== 生成次日推荐池: 请求日={}, 数据日={}, 目标交易日={} ==========",
                 date, dataDate, targetDate);
 
         // 重跑覆盖
         stockRecommendPoolMapper.deleteByTargetDate(java.sql.Date.valueOf(targetDate));
 
-        Set<String> riskCodes = stockLockupService.selectRiskCodes(
-                dataDate, dataDate.plusDays(lockupRiskWindowDays), lockupRiskMinRatio);
-        log.info("解禁风险过滤: 未来 {} 天内解禁比例 >= {} 的股票 {} 只",
-                lockupRiskWindowDays, lockupRiskMinRatio, riskCodes.size());
-
         List<StockRecommendPool> pool = new ArrayList<>();
-        pool.addAll(buildTrendPool(dataDate, riskCodes));
-        pool.addAll(buildLimitUpPool(dataDate, riskCodes));
-        pool.addAll(buildLockupGuidedPool(dataDate));
+        pool.addAll(buildGroupPool("连续上涨", SOURCE_CONTINUOUS_RISE, continuousSize));
+        pool.addAll(buildGroupPool("量价齐升", SOURCE_VOLUME_PRICE, volumePriceSize));
+        pool.addAll(buildGroupPool("观察池", SOURCE_WATCH, watchSize));
+        pool.addAll(buildGroupPool("连续上涨带小幅回调", SOURCE_SMALL_PULLBACK, smallPullbackSize));
+        pool.addAll(buildGroupPool("首板二板", SOURCE_FIRST_SECOND, firstSecondSize));
+
+        // 解禁提示：任何比例都备注；0~15 天额外告警，但不拦截
+        applyUnlockNotes(pool, dataDate);
 
         if (pool.isEmpty())
         {
-            log.warn("推荐池为空：趋势上升/涨停首二板/解禁引导均无候选（或全部被过滤）");
+            log.warn("推荐池为空：5 个技术分组均无候选");
             return;
         }
 
@@ -194,13 +223,17 @@ public class StockRecommendPoolServiceImpl implements IStockRecommendPoolService
             stockRecommendPoolMapper.batchUpsert(new ArrayList<>(batch));
         }
 
-        long trendCount = pool.stream().filter(p -> SOURCE_TREND.equals(p.getSource())).count();
-        long limitUpCount = pool.stream().filter(p -> SOURCE_LIMIT_UP.equals(p.getSource())).count();
-        long guidedCount = pool.stream().filter(p -> SOURCE_LOCKUP_GUIDED.equals(p.getSource())).count();
-        createPoolGroup(targetDate, pool, (int) trendCount, (int) limitUpCount, (int) guidedCount, riskCodes.size());
+        Map<String, Long> counts = pool.stream()
+                .collect(Collectors.groupingBy(StockRecommendPool::getSource, Collectors.counting()));
+        String summary = String.format("连续%d/量价%d/观察%d/小幅%d/首板%d",
+                counts.getOrDefault(SOURCE_CONTINUOUS_RISE, 0L),
+                counts.getOrDefault(SOURCE_VOLUME_PRICE, 0L),
+                counts.getOrDefault(SOURCE_WATCH, 0L),
+                counts.getOrDefault(SOURCE_SMALL_PULLBACK, 0L),
+                counts.getOrDefault(SOURCE_FIRST_SECOND, 0L));
+        createPoolGroup(targetDate, pool, summary);
 
-        log.info("推荐池生成完成: 趋势 {} 只, 涨停 {} 只, 解禁引导 {} 只, 合计 {} 只",
-                trendCount, limitUpCount, guidedCount, pool.size());
+        log.info("推荐池生成完成：{}，合计 {} 只", summary, pool.size());
     }
 
     @Override
@@ -214,6 +247,129 @@ public class StockRecommendPoolServiceImpl implements IStockRecommendPoolService
     {
         Date latest = stockRecommendPoolMapper.selectLatestTargetDateBefore(java.sql.Date.valueOf(date));
         return latest == null ? null : new java.sql.Date(latest.getTime()).toLocalDate();
+    }
+
+    // ==================== 分组来源（5 个技术分组） ====================
+
+    private List<StockRecommendPool> buildGroupPool(String groupName, String source, int limit)
+    {
+        StockGroup group = findGroupByName(groupName);
+        if (group == null)
+        {
+            log.warn("未找到技术分组 [{}]，来源为空", groupName);
+            return new ArrayList<>();
+        }
+        List<Stock> stocks = stockGroupService.selectStocksByGroupId(group.getId());
+        if (stocks == null || stocks.isEmpty())
+        {
+            log.warn("技术分组 [{}] 为空", groupName);
+            return new ArrayList<>();
+        }
+        List<Stock> candidates = new ArrayList<>();
+        for (Stock stock : stocks)
+        {
+            if (stock.getStockCode() != null && !isLowLiquidity(stock))
+            {
+                candidates.add(stock);
+            }
+        }
+        candidates.sort(Comparator.comparingDouble(this::groupScore).reversed());
+        if (limit > 0 && candidates.size() > limit)
+        {
+            candidates = new ArrayList<>(candidates.subList(0, limit));
+        }
+
+        List<StockRecommendPool> result = new ArrayList<>(candidates.size());
+        for (Stock stock : candidates)
+        {
+            StockRecommendPool row = new StockRecommendPool();
+            row.setStockCode(stock.getStockCode());
+            row.setStockName(stock.getStockName());
+            row.setSource(source);
+            row.setScore(BigDecimal.valueOf(groupScore(stock)).setScale(4, java.math.RoundingMode.HALF_UP));
+            row.setStatus(groupName);
+            row.setReason(String.format("%s · 换手%s%%", groupName,
+                    stock.getTurnoverRate() == null ? "-" : stock.getTurnoverRate().toPlainString()));
+            row.setExtra(String.format("{\"group\":\"%s\"}", groupName));
+            result.add(row);
+        }
+        log.info("分组来源 [{}]：池内 {} 只，入池 {} 只", groupName, stocks.size(), result.size());
+        return result;
+    }
+
+    private double groupScore(Stock stock)
+    {
+        double volumeRatio = stock.getVolumeRatio() == null ? 0 : stock.getVolumeRatio().doubleValue();
+        double vol = clamp01(volumeRatio / 2.0);
+        double turnover = stock.getTurnoverRate() == null ? 0 : stock.getTurnoverRate().doubleValue();
+        double turn = clamp01(1 - Math.abs(turnover - 6.0) / 10.0);
+        double change = stock.getChangeRate() == null ? 0 : stock.getChangeRate().doubleValue();
+        double chg = clamp01(1 - Math.abs(change - 3.0) / 5.0);
+        return 0.40 * vol + 0.35 * turn + 0.25 * chg;
+    }
+
+    /**
+     * 解禁提示：取未来 30 天内最近一笔，任何比例都备注；0~15 天额外告警，但不拦截。
+     */
+    private void applyUnlockNotes(List<StockRecommendPool> pool, LocalDate dataDate)
+    {
+        if (pool == null || pool.isEmpty())
+        {
+            return;
+        }
+        List<StockLockupSchedule> schedules = stockLockupService.selectByFreeDateRange(
+                dataDate, dataDate.plusDays(30));
+        if (schedules == null || schedules.isEmpty())
+        {
+            return;
+        }
+        Map<String, StockLockupSchedule> nearest = new HashMap<>();
+        for (StockLockupSchedule schedule : schedules)
+        {
+            if (schedule.getStockCode() == null || schedule.getFreeDate() == null)
+            {
+                continue;
+            }
+            StockLockupSchedule exist = nearest.get(schedule.getStockCode());
+            if (exist == null || schedule.getFreeDate().before(exist.getFreeDate()))
+            {
+                nearest.put(schedule.getStockCode(), schedule);
+            }
+        }
+
+        for (StockRecommendPool row : pool)
+        {
+            StockLockupSchedule schedule = nearest.get(row.getStockCode());
+            if (schedule == null)
+            {
+                continue;
+            }
+            LocalDate unlockDate = new java.sql.Date(schedule.getFreeDate().getTime()).toLocalDate();
+            long days = ChronoUnit.DAYS.between(dataDate, unlockDate);
+            if (days < 0 || days > 30)
+            {
+                continue;
+            }
+            double ratio = schedule.getFreeRatio() == null ? 0 : schedule.getFreeRatio().doubleValue();
+            boolean alert = days <= 15;
+            String note = alert
+                    ? String.format(" · 临近解禁%s（%d天，比例%.1f%%）", unlockDate, days, ratio * 100)
+                    : String.format(" · 解禁%s（比例%.1f%%）", unlockDate, ratio * 100);
+            row.setReason((row.getReason() == null ? "" : row.getReason()) + note);
+            row.setExtra(appendUnlockExtra(row.getExtra(), unlockDate.toString(), days, ratio, alert));
+        }
+    }
+
+    private String appendUnlockExtra(String extra, String unlockDate, long days, double ratio, boolean alert)
+    {
+        String base = (extra == null || extra.trim().isEmpty()) ? "{}" : extra.trim();
+        if (base.endsWith("}"))
+        {
+            base = base.substring(0, base.length() - 1);
+        }
+        return base + String.format(
+                ",\"unlockDate\":\"%s\",\"unlockDays\":%d,\"unlockRatio\":%.8f,\"unlockAlert\":%s}",
+                unlockDate, days, ratio, alert);
     }
 
     // ==================== 趋势来源 ====================
@@ -408,14 +564,15 @@ public class StockRecommendPoolServiceImpl implements IStockRecommendPoolService
     /**
      * 解禁前「庄家引导拉升」子信号：
      * 不是所有解禁前上涨都值得参与，只挑同时满足以下特征的：
-     *   - 解禁日在 5~45 天内，解禁比例 3%~20%
-     *   - 10 日涨幅 0%~20%（温和上行，未加速）
-     *   - 收盘 > MA20 且 MA5 > MA20（趋势刚转强，不要求完整多头）
-     *   - 近 10 日上涨天数 >= 5（红多绿少）
-     *   - 5 日均量 / 20 日均量 0.9~2.5（温和放量，不是爆量）
-     *   - 近 10 日平均振幅 <= 6%，近 5 日无涨停（安静拉升）
-     *   - 收盘距 20 日高点 <= 8%
-     *   - 换手率 0.3%~15%（低换手是安静吸筹特征，不能按情绪票要求 2% 以上）
+     *   - 解禁日在 10~30 天内，解禁比例 3%~10%
+     *   - 10 日涨幅 3%~15%（温和上行，未加速）
+     *   - 收盘 > MA20 且 MA5 > MA10 > MA20（趋势转强）
+     *   - 近 10 日上涨天数 >= 6（红多绿少）
+     *   - 5 日均量 / 20 日均量 1.2~2.2（温和放量，不是爆量）
+     *   - 近 10 日平均振幅 <= 5%，近 5 日无涨停（安静拉升）
+     *   - 收盘距 20 日高点 <= 5%
+     *   - 换手率 0.8%~8%（太低说明没有资金参与）
+     *   - 综合评分 >= 0.78，避免各项刚好踩线的误放
      * 该来源不套用 TREND/LIMIT_UP 的解禁风险过滤，因为它本身就是围绕解禁做文章。
      */
     private List<StockRecommendPool> buildLockupGuidedPool(LocalDate date)
@@ -514,14 +671,15 @@ public class StockRecommendPoolServiceImpl implements IStockRecommendPoolService
             }
             double close = closes[n - 1];
             double gain10 = (close / closes[n - 11] - 1) * 100;
-            if (gain10 < 0 || gain10 > 20)
+            if (gain10 < 3 || gain10 > 15)
             {
                 continue;
             }
 
             double ma5 = avg(closes, n - 5, n);
+            double ma10 = avg(closes, n - 10, n);
             double ma20 = avg(closes, n - 20, n);
-            if (!(close > ma20 && ma5 > ma20))
+            if (!(close > ma20 && ma5 > ma10 && ma10 > ma20))
             {
                 continue;
             }
@@ -534,7 +692,7 @@ public class StockRecommendPoolServiceImpl implements IStockRecommendPoolService
                     upDays++;
                 }
             }
-            if (upDays < 5)
+            if (upDays < 6)
             {
                 continue;
             }
@@ -546,7 +704,7 @@ public class StockRecommendPoolServiceImpl implements IStockRecommendPoolService
                 continue;
             }
             double volRatio = vol5 / vol20;
-            if (volRatio < 0.9 || volRatio > 2.5)
+            if (volRatio < 1.2 || volRatio > 2.2)
             {
                 continue;
             }
@@ -567,7 +725,7 @@ public class StockRecommendPoolServiceImpl implements IStockRecommendPoolService
                 }
             }
             double avgAmp10 = ampSum / 10;
-            if (avgAmp10 > 6.0 || maxGain5 >= 9.5)
+            if (avgAmp10 > 5.0 || maxGain5 >= 9.5)
             {
                 continue;
             }
@@ -582,7 +740,7 @@ public class StockRecommendPoolServiceImpl implements IStockRecommendPoolService
                 continue;
             }
             double distHigh = (high20 - close) / high20 * 100;
-            if (distHigh > 8.0)
+            if (distHigh > 5.0)
             {
                 continue;
             }
@@ -590,8 +748,8 @@ public class StockRecommendPoolServiceImpl implements IStockRecommendPoolService
             Stock stock = stockMap.get(code);
             Double turnover = stock == null || stock.getTurnoverRate() == null
                     ? null : stock.getTurnoverRate().doubleValue();
-            // 低换手是「安静吸筹」的特征，不能按情绪票的标准要求 2% 以上
-            if (turnover != null && (turnover < 0.3 || turnover > 15.0))
+            // 低换手是「安静吸筹」的特征，但太低说明没有资金参与
+            if (turnover != null && (turnover < 0.8 || turnover > 8.0))
             {
                 continue;
             }
@@ -601,10 +759,14 @@ public class StockRecommendPoolServiceImpl implements IStockRecommendPoolService
             double maScore = clamp01(1 - Math.abs(distMa20 - 3.0) / 8.0);
             double volScore = clamp01(1 - Math.abs(volRatio - 1.4) / 1.1);
             double upScore = upDays / 10.0;
-            double highScore = clamp01(1 - distHigh / 8.0);
+            double highScore = clamp01(1 - distHigh / 5.0);
             double ratioScore = clamp01(aggMap.get(code).ratio.doubleValue() / 0.10);
             double score = 0.25 * gainScore + 0.20 * maScore + 0.20 * upScore
                     + 0.15 * volScore + 0.10 * highScore + 0.10 * ratioScore;
+            if (score < guidedMinScore)
+            {
+                continue;
+            }
 
             GuidedPick pick = new GuidedPick();
             pick.code = code;
@@ -829,8 +991,7 @@ public class StockRecommendPoolServiceImpl implements IStockRecommendPoolService
         return null;
     }
 
-    private void createPoolGroup(LocalDate targetDate, List<StockRecommendPool> pool,
-                                 int trendCount, int limitUpCount, int guidedCount, int riskCount)
+    private void createPoolGroup(LocalDate targetDate, List<StockRecommendPool> pool, String summary)
     {
         String name = poolGroupName + "_" + targetDate;
         Set<String> codes = new HashSet<>();
@@ -839,8 +1000,7 @@ public class StockRecommendPoolServiceImpl implements IStockRecommendPoolService
             codes.add(row.getStockCode());
         }
         String[] stockCodes = codes.toArray(new String[0]);
-        String remark = String.format("%s（目标交易日 %s，趋势 %d 只 / 涨停 %d 只 / 解禁引导 %d 只，解禁风险剔除 %d 只）",
-                name, targetDate, trendCount, limitUpCount, guidedCount, riskCount);
+        String remark = String.format("%s（目标交易日 %s，%s）", name, targetDate, summary);
 
         StockGroup existing = findGroupByName(name);
         if (existing != null)

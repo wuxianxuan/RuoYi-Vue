@@ -20,6 +20,7 @@
         <result property="amplitude"       column="amplitude"          />
         <result property="turnoverAmount"  column="turnover_amount"    />
         <result property="circulatingShares" column="circulating_shares" />
+        <result property="recommendSource" column="recommend_source" />
         <result property="lastLimitUpDate" column="last_limit_up_date" />
         <result property="maxLimitUpBoard" column="max_limit_up_board" />
         <result property="maxLimitUpBoardDate" column="max_limit_up_board_date" />
@@ -41,6 +42,31 @@
         from stock
     </sql>
 
+    <sql id="latestPoolSourceJoin">
+        left join (
+            select p.stock_code,
+                   group_concat(distinct case p.source
+                       when 'FIRST_SECOND' then '首板'
+                       when 'SMALL_PULLBACK' then '小幅'
+                       when 'WATCH' then '观察'
+                       when 'VOLUME_PRICE' then '量价'
+                       when 'CONTINUOUS_RISE' then '连涨'
+                       when 'TREND' then '趋势'
+                       when 'LIMIT_UP' then '涨停'
+                       when 'LOCKUP_GUIDED' then '解禁'
+                       else p.source end
+                       order by case p.source
+                           when 'FIRST_SECOND' then 1 when 'SMALL_PULLBACK' then 2
+                           when 'WATCH' then 3 when 'VOLUME_PRICE' then 4
+                           when 'CONTINUOUS_RISE' then 5 when 'TREND' then 6
+                           when 'LIMIT_UP' then 7 when 'LOCKUP_GUIDED' then 8 else 9 end
+                       separator '/') as recommend_source
+            from stock_recommend_pool p
+            where p.target_date = (select max(target_date) from stock_recommend_pool)
+            group by p.stock_code
+        ) rp on rp.stock_code = s.stock_code collate utf8mb4_general_ci
+    </sql>
+
     <select id="selectStockList" parameterType="Stock" resultMap="StockResult">
         select s.id, s.stock_code, s.stock_name, s.market,
         s.pe_ratio, s.circ_market_cap,
@@ -50,8 +76,10 @@
         s.create_by, s.create_time, s.update_by, s.update_time, s.remark,
         s.last_limit_up_date,
         s.max_limit_up_board,
-        s.max_limit_up_board_date
+        s.max_limit_up_board_date,
+        rp.recommend_source
         from stock s
+        <include refid="latestPoolSourceJoin"/>
         <where>
             <if test="stockCode != null  and stockCode != ''"> and s.stock_code = #{stockCode}</if>
             <if test="stockName != null  and stockName != ''"> and s.stock_name like concat('%', #{stockName}, '%')</if>
@@ -96,7 +124,20 @@
                 and s.turnover_amount &lt;= #{maxTurnoverAmount}
             </if>
         </where>
-        order by ifnull(s.max_limit_up_board, 0) desc, s.stock_code asc
+        order by
+            case
+                when rp.recommend_source like '%首板%' then 1
+                when rp.recommend_source like '%小幅%' then 2
+                when rp.recommend_source like '%观察%' then 3
+                when rp.recommend_source like '%量价%' then 4
+                when rp.recommend_source like '%连涨%' then 5
+                when rp.recommend_source like '%趋势%' then 6
+                when rp.recommend_source like '%涨停%' then 7
+                when rp.recommend_source like '%解禁%' then 8
+                else 9
+            end asc,
+            ifnull(s.max_limit_up_board, 0) desc,
+            s.stock_code asc
     </select>
 
     <select id="selectStockById" parameterType="Long" resultMap="StockResult">
@@ -243,10 +284,12 @@
                s.turnover_rate, s.volume_ratio, s.amplitude,
                s.turnover_amount, s.circulating_shares,
                s.create_by, s.create_time, s.update_by, s.update_time, s.remark,
-               st.stop_price as stopPrice
+               st.stop_price as stopPrice,
+               rp.recommend_source
         from stock s
                  inner join stock_group_stock sgs on s.stock_code = sgs.stock_code
                  left join stock_rising_state st on st.stock_code = s.stock_code
+                 <include refid="latestPoolSourceJoin"/>
         where sgs.group_id = #{groupId}
         order by s.id desc
     </select>
@@ -282,8 +325,10 @@
         s.current_price, s.change_rate, s.price_change, s.speed,
         s.turnover_rate, s.volume_ratio, s.amplitude,
         s.turnover_amount, s.circulating_shares,
-        s.create_by, s.create_time, s.update_by, s.update_time, s.remark
+        s.create_by, s.create_time, s.update_by, s.update_time, s.remark,
+        rp.recommend_source
         from stock s
+        <include refid="latestPoolSourceJoin"/>
         where s.stock_code not in (
         select stock_code from stock_group_stock where group_id = #{groupId}
         )

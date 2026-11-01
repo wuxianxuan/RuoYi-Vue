@@ -9,10 +9,10 @@ import org.springframework.stereotype.Component;
 import java.time.LocalDate;
 
 /**
- * 次日推荐池生成任务（119）
+ * 次日推荐池生成任务（任务6）
  *
- * 数据日收盘后运行：从趋势上升池 + 当日涨停首二板中筛选、评分，写入 stock_recommend_pool，
- * 并剔除未来 20 天内解禁比例 >= 5% 的候选。117 次日 14:45 读取该池做盘中过滤。
+ * 数据日收盘后运行：从任务5 的 5 个技术分组取候选，写入 stock_recommend_pool；
+ * 解禁只写日期/告警，不做硬过滤。任务7 次日 14:45 读取该池做盘中过滤。
  *
  * 建议 cron: 0 0 17 ? * MON-FRI
  * 调用目标: stockRecommendPoolTask.execute()

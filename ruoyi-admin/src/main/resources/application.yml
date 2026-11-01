@@ -177,16 +177,18 @@ stock:
     sync-days: 120
     # 风险过滤窗口：未来 N 天内
     risk-window-days: 20
-    # 风险过滤阈值：解禁比例（占流通市值）>= 该值则剔除候选
+    # 风险过滤阈值：解禁比例（占总股本）>= 该值则剔除候选
     risk-min-ratio: 0.05
     # 解禁前「庄家引导拉升」子信号（实验性，严格过滤后给 2 个尾盘名额）
     guided:
-      # 解禁日窗口：未来 5~45 天
-      window-start-days: 5
-      window-end-days: 45
-      # 解禁比例区间（占流通市值）
+      # 解禁日窗口：未来 10~30 天
+      window-start-days: 10
+      window-end-days: 30
+      # 解禁比例区间（占总股本）
       min-ratio: 0.03
-      max-ratio: 0.20
+      max-ratio: 0.10
+      # 最低综合评分
+      min-score: 0.78
       # 最多入池数量
       size: 3
   # 全市场股票列表/新股同步（基础页不再手工新增）
@@ -207,43 +209,46 @@ stock:
   # 财联社数据源
   cls:
     sign: 6dfce97fbf19527e4957cca0127feafd
-  # 趋势上涨选股配置（波段状态机算法）
-  rising-trend:
-    # 回看日历天数（重算锚点，需覆盖 MA/ATR 预热期 + 波段历史，默认120）
-    # 说明：进池要求 MA20/ATR20 预热完成（至少 20 根日K），90 天只剩 60 个交易日，会漏掉早期进池的老票
-    lookback-days: 120
-    # 进池窗口天数（N）：近 N 日内无涨停、区间涨幅达标、创 N 日新高
-    entry-window: 5
-    # 进池区间涨幅阈值(%)：窗口内 (最高-最低)/最低 >= 该值
-    min-gain: 5.0
-    # 涨停判定阈值(%)：窗口内单日涨幅 >= 该值视为涨停，进池时过滤
-    limit-up-threshold: 9.8
-    # 趋势过滤均线周期：进池要求收盘 > MA(该周期)，拦截跌深后的超跌反弹
-    ma-period: 20
-    # ATR 周期
-    atr-period: 20
-    # 震荡阈值(ATR倍数)：回撤 <= 该值视为震荡
-    shake-atr: 1.0
-    # 删除阈值(ATR倍数)：回撤 > 该值移出积累池
-    delete-atr: 2.0
-    # 删除后重新进池的冷却交易日数：避免同一波段被反复"删除-重进"
-    reentry-cooldown-days: 10
-    # 是否排除 ST/*ST 股票
-    exclude-st: true
-    # 扫描市场列表（逗号分隔）
+  # 技术选股固定分组（同花顺 数据中心→技术选股 的近似口径）
+  technical-screen:
+    # 扫描市场
     markets: SH,SZ
-    # 排除的板块代码前缀（逗号分隔），默认排除创业板(300/301)、科创板(688/689)
+    # 是否排除 ST/*ST
+    exclude-st: true
+    # 排除的代码前缀：创业板、科创板
     exclude-code-prefixes: 300,301,688,689
-    # 积累池分组名（119 从这里读取趋势候选）
-    group-name: 趋势上涨选股
+    # 连续上涨：至少连续 N 个交易日“收阳或收盘高于昨收”
+    consecutive-days: 5
+    consecutive-group: 连续上涨
+    # 量价齐升：至少连续 M 个交易日“上涨且成交量高于前一日”
+    volume-price-days: 3
+    volume-price-group: 量价齐升
+    # 观察池：连续上涨≥N日 或 量价齐升≥M日
+    watch-group: 观察池
+    watch-consecutive-days: 7
+    watch-volume-price-days: 5
+    # 连续上涨带小幅回调：至少5日，单次回调≤2%，每4日最多1次回调
+    small-pullback-group: 连续上涨带小幅回调
+    small-pullback-min-days: 5
+    small-pullback-max-drop: 2.0
+    # 首板二板：当日涨停记录中只保留 1 板/2 板
+    first-second-group: 首板二板
   # 次日推荐池（119 盘后生成，117 次日盘中消费）
   recommend-pool:
     # 推荐池分组名前缀（实际名称为 前缀_目标交易日）
     group-name: 次日推荐池
+    # 趋势来源读取的固定分组（由技术选股任务维护）
+    trend-group-name: 连续上涨带小幅回调
     # 趋势来源最多入池数量
     trend-size: 30
     # 涨停来源最多入池数量
     limit-up-size: 30
+    # 5 个技术分组的入池上限
+    continuous-size: 12
+    volume-price-size: 12
+    watch-size: 10
+    small-pullback-size: 12
+    first-second-size: 20
     # 抗追高：近5日累计涨幅上限(%)、相对MA20乖离上限(%)
     max-gain-5d: 15.0
     max-bias-ma20: 12.0
@@ -339,11 +344,12 @@ stock:
     min-turnover-amount: 1.0
     # 理想涨幅(%)：评分时涨幅最优点，偏离越远得分越低
     ideal-gain: 2.5
-    # 117 最终推荐名额：趋势来源 5 只 + 涨停首二板来源 5 只（不跨来源补位）
-    trend-quota: 5
-    limit-up-quota: 5
-    # 解禁引导来源额外名额（实验性，蹭一波）
-    lockup-quota: 2
+    # 任务7 最终推荐名额：5 个来源分别固定名额，不跨来源补位
+    continuous-quota: 2
+    volume-price-quota: 2
+    watch-quota: 2
+    small-pullback-quota: 2
+    first-second-quota: 4
     # 并行抓取分时K线的线程数
     thread-pool-size: 16
     # 尾盘30分钟对应的5分钟bar数量

@@ -192,9 +192,14 @@ public class StockTailRecommendEvalServiceImpl implements IStockTailRecommendEva
         List<StockTailRecommendRecord> picked = recommendRecordMapper.selectEvaluatedRecent(true, RECENT_LIMIT);
         List<StockTailRecommendRecord> rejected = recommendRecordMapper.selectEvaluatedRecent(false, RECENT_LIMIT);
         logCohort("推荐组", picked);
-        logCohort("推荐组-趋势", filterSource(picked, "TREND"));
-        logCohort("推荐组-涨停", filterSource(picked, "LIMIT_UP"));
-        logCohort("推荐组-解禁", filterSource(picked, "LOCKUP_GUIDED"));
+        logCohort("推荐组-连涨", filterSource(picked, "CONTINUOUS_RISE"));
+        logCohort("推荐组-量价", filterSource(picked, "VOLUME_PRICE"));
+        logCohort("推荐组-观察", filterSource(picked, "WATCH"));
+        logCohort("推荐组-小幅", filterSource(picked, "SMALL_PULLBACK"));
+        logCohort("推荐组-首板", filterSource(picked, "FIRST_SECOND"));
+        logCohort("推荐组-趋势(旧)", filterSource(picked, "TREND"));
+        logCohort("推荐组-涨停(旧)", filterSource(picked, "LIMIT_UP"));
+        logCohort("推荐组-解禁(旧)", filterSource(picked, "LOCKUP_GUIDED"));
         logCohort("被挡组", rejected);
     }
 

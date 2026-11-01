@@ -32,22 +32,26 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
  * 尾盘推荐实现
  *
- * 每个交易日下午 14:45 运行（收盘前），基于昨日分组（上升/震荡/涨停首二板）的股票，
- * 拉取当日分时（5分钟）K线，按「尾盘可买 + 不追高」口径筛选：
+ * 每个交易日下午 14:45 运行（收盘前），基于任务6 的 5 来源推荐池（连涨/量价/观察/小幅/首板），
+ * 拉取当日分时（5分钟）K线，按「尾盘可买 + 不追高」口径筛选；首板二板另走回调承接规则。
  *
  * 一、先排风险（任一不满足直接淘汰）：
  *   1. 未涨停（当日涨幅 < maxGain）——涨停封死的尾盘买不进；
@@ -81,6 +85,11 @@ public class StockTailRecommendServiceImpl implements IStockTailRecommendService
     private static final String SOURCE_TREND = "TREND";
     private static final String SOURCE_LIMIT_UP = "LIMIT_UP";
     private static final String SOURCE_LOCKUP_GUIDED = "LOCKUP_GUIDED";
+    private static final String SOURCE_CONTINUOUS_RISE = "CONTINUOUS_RISE";
+    private static final String SOURCE_VOLUME_PRICE = "VOLUME_PRICE";
+    private static final String SOURCE_WATCH = "WATCH";
+    private static final String SOURCE_SMALL_PULLBACK = "SMALL_PULLBACK";
+    private static final String SOURCE_FIRST_SECOND = "FIRST_SECOND";
 
     @Autowired
     private TencentKlineDataSource tencentKlineDataSource;
@@ -190,6 +199,21 @@ public class StockTailRecommendServiceImpl implements IStockTailRecommendService
     @Value("${stock.tail-recommend.lockup-quota:2}")
     private int lockupQuota;
 
+    @Value("${stock.tail-recommend.continuous-quota:2}")
+    private int continuousQuota;
+
+    @Value("${stock.tail-recommend.volume-price-quota:2}")
+    private int volumePriceQuota;
+
+    @Value("${stock.tail-recommend.watch-quota:2}")
+    private int watchQuota;
+
+    @Value("${stock.tail-recommend.small-pullback-quota:2}")
+    private int smallPullbackQuota;
+
+    @Value("${stock.tail-recommend.first-second-quota:4}")
+    private int firstSecondQuota;
+
     @Autowired
     private IStockRecommendPoolService stockRecommendPoolService;
 
@@ -209,10 +233,11 @@ public class StockTailRecommendServiceImpl implements IStockTailRecommendService
     {
         LocalDate endDate = parseDate(date);
         log.info("========== 尾盘推荐开始 ==========");
-        log.info("参数：endDate={} minuteType={} 涨幅=[{},{}%) 高开<={} 收盘位>={} 尾盘>={} 量比=[{},{}] 换手=[{},{}]% 5日涨幅<={}% 乖离<={}% 成交额>={}亿 名额=趋势{}+涨停{}只",
+        log.info("参数：endDate={} minuteType={} 涨幅=[{},{}%) 高开<={} 收盘位>={} 尾盘>={} 量比=[{},{}] 换手=[{},{}]% 5日涨幅<={}% 乖离<={}% 成交额>={}亿 名额=连涨{}+量价{}+观察{}+小幅{}+首板{}",
                 endDate, minuteType, minGain, maxCloseGain, maxOpenGain, minClosePos, minTailChange,
                 minVolumeRatio, maxVolumeRatio, minTurnoverRate, maxTurnoverRate,
-                maxGain5d, maxBiasMa5, minTurnoverAmount, trendQuota, limitUpQuota);
+                maxGain5d, maxBiasMa5, minTurnoverAmount, continuousQuota, volumePriceQuota,
+                watchQuota, smallPullbackQuota, firstSecondQuota);
 
         // 0. 幂等：当日分组已存在则整轮跳过，避免重复抓取行情、重复发邮件
         String dailyGroupName = groupName + "_" + endDate;
@@ -237,7 +262,7 @@ public class StockTailRecommendServiceImpl implements IStockTailRecommendService
             log.warn("基准日 [{}] 与执行日相隔 {} 天（长假或日K同步缺失），涨幅口径可能失真，请留意", prevDate, gapDays);
         }
 
-        // 1.1 读取推荐池（119 盘后生成）：优先今日，缺失时回退最近一个池并校验新鲜度
+        // 1.1 读取推荐池（任务6 盘后生成）：优先今日，缺失时回退最近一个池并校验新鲜度
         List<StockRecommendPool> poolRows = stockRecommendPoolService.selectByTargetDate(endDate);
         if (poolRows == null || poolRows.isEmpty())
         {
@@ -260,42 +285,47 @@ public class StockTailRecommendServiceImpl implements IStockTailRecommendService
             poolRows = stockRecommendPoolService.selectByTargetDate(latest);
         }
 
-        // 2. 候选去重：涨停 > 解禁引导 > 趋势
-        Map<String, StockRecommendPool> candidateMap = new LinkedHashMap<>();
+        // 2. 候选按 (source, code) 去重，不做跨来源合并；最终入选时再按代码去重
+        List<StockRecommendPool> candidates = new ArrayList<>();
+        Set<String> seenSourceCode = new HashSet<>();
         for (StockRecommendPool row : poolRows)
         {
             if (row.getStockCode() == null || row.getStockCode().isEmpty())
             {
                 continue;
             }
-            StockRecommendPool exist = candidateMap.get(row.getStockCode());
-            if (exist == null || sourcePriority(row.getSource()) > sourcePriority(exist.getSource()))
+            String key = row.getSource() + "|" + row.getStockCode();
+            if (seenSourceCode.add(key))
             {
-                candidateMap.put(row.getStockCode(), row);
+                candidates.add(row);
             }
         }
-        if (candidateMap.isEmpty())
+        if (candidates.isEmpty())
         {
             log.warn("推荐池无有效候选，跳过");
             return;
         }
-        List<String> codes = new ArrayList<>(candidateMap.keySet());
-        long trendCandidates = candidateMap.values().stream()
-                .filter(r -> SOURCE_TREND.equals(r.getSource())).count();
-        long limitUpCandidates = candidateMap.values().stream()
-                .filter(r -> SOURCE_LIMIT_UP.equals(r.getSource())).count();
-        long guidedCandidates = candidateMap.values().stream()
-                .filter(r -> SOURCE_LOCKUP_GUIDED.equals(r.getSource())).count();
-        log.info("推荐池候选 {} 只（趋势 {} / 涨停 {} / 解禁引导 {}）",
-                codes.size(), trendCandidates, limitUpCandidates, guidedCandidates);
+        List<String> codes = candidates.stream()
+                .map(StockRecommendPool::getStockCode)
+                .distinct()
+                .collect(Collectors.toList());
+        long continuousCandidates = countSource(candidates, SOURCE_CONTINUOUS_RISE);
+        long volumePriceCandidates = countSource(candidates, SOURCE_VOLUME_PRICE);
+        long watchCandidates = countSource(candidates, SOURCE_WATCH);
+        long smallPullbackCandidates = countSource(candidates, SOURCE_SMALL_PULLBACK);
+        long firstSecondCandidates = countSource(candidates, SOURCE_FIRST_SECOND);
+        log.info("推荐池候选 {} 条 / {} 只（连涨 {} / 量价 {} / 观察 {} / 小幅 {} / 首板 {}）",
+                candidates.size(), codes.size(), continuousCandidates, volumePriceCandidates,
+                watchCandidates, smallPullbackCandidates, firstSecondCandidates);
 
-        // 3. 预加载昨收、当日快照、历史日K；涨停来源额外加载涨停日日K与股票快照
+        // 3. 预加载昨收、当日快照、历史日K；首板二板额外加载涨停日日K与股票快照
         Map<String, Double> prevCloseMap = loadPrevClose(codes, prevDate);
         Map<String, StockDailyQuote> quoteMap = loadQuote(endDate);
         Map<String, DailyStat> dailyStatMap = loadDailyStats(codes, prevDate);
-        List<String> limitUpCodes = candidateMap.values().stream()
-                .filter(r -> SOURCE_LIMIT_UP.equals(r.getSource()))
+        List<String> limitUpCodes = candidates.stream()
+                .filter(r -> isFirstSecondSource(r.getSource()))
                 .map(StockRecommendPool::getStockCode)
+                .distinct()
                 .collect(Collectors.toList());
         Map<String, StockKline> limitUpDayBars = loadLimitUpDayBars(limitUpCodes, prevDate);
         Map<String, Stock> stockMap = loadStocks();
@@ -309,7 +339,7 @@ public class StockTailRecommendServiceImpl implements IStockTailRecommendService
         List<Future<Result>> futures = new ArrayList<>();
         try
         {
-            for (StockRecommendPool candidate : candidateMap.values())
+            for (StockRecommendPool candidate : candidates)
             {
                 futures.add(pool.submit(() -> analyzeCandidate(candidate, endDate, prevDate,
                         prevCloseMap, quoteMap, dailyStatMap, limitUpDayBars, stockMap, rejects)));
@@ -338,34 +368,34 @@ public class StockTailRecommendServiceImpl implements IStockTailRecommendService
         log.info("分析完成：有可用分时数据的候选 {} 只", results.size());
 
         // 5. 按来源分别排序、各取固定名额（不跨来源补位，保证来源对比干净）
-        List<Result> trendPassed = results.stream()
-                .filter(r -> r.rejectReason == null && SOURCE_TREND.equals(r.source))
-                .sorted(Comparator.comparingDouble((Result r) -> r.score).reversed())
-                .collect(Collectors.toList());
-        List<Result> limitUpPassed = results.stream()
-                .filter(r -> r.rejectReason == null && SOURCE_LIMIT_UP.equals(r.source))
-                .sorted(Comparator.comparingDouble((Result r) -> r.score).reversed())
-                .collect(Collectors.toList());
-        List<Result> guidedPassed = results.stream()
-                .filter(r -> r.rejectReason == null && SOURCE_LOCKUP_GUIDED.equals(r.source))
-                .sorted(Comparator.comparingDouble((Result r) -> r.score).reversed())
-                .collect(Collectors.toList());
+        List<Result> continuousPassed = passed(results, SOURCE_CONTINUOUS_RISE);
+        List<Result> volumePricePassed = passed(results, SOURCE_VOLUME_PRICE);
+        List<Result> watchPassed = passed(results, SOURCE_WATCH);
+        List<Result> smallPullbackPassed = passed(results, SOURCE_SMALL_PULLBACK);
+        List<Result> firstSecondPassed = passed(results, SOURCE_FIRST_SECOND);
         List<Result> picked = new ArrayList<>();
-        picked.addAll(takeQuota(trendPassed, trendQuota));
-        picked.addAll(takeQuota(limitUpPassed, limitUpQuota));
-        picked.addAll(takeQuota(guidedPassed, lockupQuota));
+        Set<String> pickedCodes = new HashSet<>();
+        appendQuota(picked, firstSecondPassed, firstSecondQuota, pickedCodes);
+        appendQuota(picked, smallPullbackPassed, smallPullbackQuota, pickedCodes);
+        appendQuota(picked, watchPassed, watchQuota, pickedCodes);
+        appendQuota(picked, volumePricePassed, volumePriceQuota, pickedCodes);
+        appendQuota(picked, continuousPassed, continuousQuota, pickedCodes);
         String funnel = formatRejects(rejects);
         log.info("过滤分布：{}", funnel);
-        int hitCount = trendPassed.size() + limitUpPassed.size() + guidedPassed.size();
-        log.info("命中：趋势 {} 只（取 {}）/ 涨停 {} 只（取 {}）/ 解禁引导 {} 只（取 {}），最终推荐 {} 只",
-                trendPassed.size(), Math.min(trendQuota, trendPassed.size()),
-                limitUpPassed.size(), Math.min(limitUpQuota, limitUpPassed.size()),
-                guidedPassed.size(), Math.min(lockupQuota, guidedPassed.size()), picked.size());
+        int hitCount = continuousPassed.size() + volumePricePassed.size() + watchPassed.size()
+                + smallPullbackPassed.size() + firstSecondPassed.size();
+        log.info("命中：连涨 {}（取 {}）/ 量价 {}（取 {}）/ 观察 {}（取 {}）/ 小幅 {}（取 {}）/ 首板 {}（取 {}），最终 {} 只",
+                continuousPassed.size(), Math.min(continuousQuota, continuousPassed.size()),
+                volumePricePassed.size(), Math.min(volumePriceQuota, volumePricePassed.size()),
+                watchPassed.size(), Math.min(watchQuota, watchPassed.size()),
+                smallPullbackPassed.size(), Math.min(smallPullbackQuota, smallPullbackPassed.size()),
+                firstSecondPassed.size(), Math.min(firstSecondQuota, firstSecondPassed.size()),
+                picked.size());
 
         // 6. 全量落库（推荐 + 被挡），供"推荐组 vs 被挡组"对比；
         //    先落库再建分组，分组建失败时重跑会走 upsert，不丢实验数据
         Map<String, String> nameMap = loadNameMap(results.stream().map(r -> r.code).collect(Collectors.toList()));
-        saveRecords(results, picked, endDate, prevDate, nameMap);
+        saveRecords(dedupeResults(results, picked), picked, endDate, prevDate, nameMap);
         saveRun(endDate, codes.size(), hitCount, picked.size(), funnel);
 
         // 7. 没有推荐时不建组、不发邮件（但候选快照照常落库）
@@ -396,7 +426,7 @@ public class StockTailRecommendServiceImpl implements IStockTailRecommendService
                                     Map<String, AtomicInteger> rejects)
     {
         String code = candidate.getStockCode();
-        if (SOURCE_LIMIT_UP.equals(candidate.getSource()))
+        if (isFirstSecondSource(candidate.getSource()))
         {
             LimitUpPullbackAnalyzer.PullbackResult pr = limitUpPullbackAnalyzer.analyze(
                     code, endDate, limitUpDayBars.get(code), stockMap.get(code), rejects);
@@ -406,7 +436,7 @@ public class StockTailRecommendServiceImpl implements IStockTailRecommendService
             }
             Result r = new Result();
             r.code = pr.code;
-            r.source = SOURCE_LIMIT_UP;
+            r.source = candidate.getSource();
             r.price = pr.price;
             r.openPct = 0;
             r.closePct = pr.pullback;
@@ -419,6 +449,7 @@ public class StockTailRecommendServiceImpl implements IStockTailRecommendService
             r.amount = 0;
             r.score = pr.score;
             r.rejectReason = null;
+            applyUnlock(candidate, r);
             return r;
         }
 
@@ -426,27 +457,103 @@ public class StockTailRecommendServiceImpl implements IStockTailRecommendService
                 dailyStatMap.get(code), rejects);
         if (r != null)
         {
-            // TREND / LOCKUP_GUIDED 都走尾盘强度规则，保留来源标签
             r.source = candidate.getSource();
+            applyUnlock(candidate, r);
         }
         return r;
     }
 
+    private void applyUnlock(StockRecommendPool candidate, Result result)
+    {
+        String extra = candidate.getExtra();
+        if (extra == null || extra.isEmpty())
+        {
+            return;
+        }
+        Matcher dateMatcher = Pattern.compile("\"unlockDate\":\"([^\"]+)\"").matcher(extra);
+        Matcher daysMatcher = Pattern.compile("\"unlockDays\":(\\d+)").matcher(extra);
+        Matcher ratioMatcher = Pattern.compile("\"unlockRatio\":([0-9.]+)").matcher(extra);
+        Matcher alertMatcher = Pattern.compile("\"unlockAlert\":(true|false)").matcher(extra);
+        if (dateMatcher.find())
+        {
+            result.unlockDate = dateMatcher.group(1);
+        }
+        if (daysMatcher.find())
+        {
+            result.unlockDays = Integer.parseInt(daysMatcher.group(1));
+        }
+        if (ratioMatcher.find())
+        {
+            result.unlockRatio = Double.parseDouble(ratioMatcher.group(1));
+        }
+        if (alertMatcher.find())
+        {
+            result.unlockAlert = Boolean.parseBoolean(alertMatcher.group(1));
+        }
+    }
+
     private int sourcePriority(String source)
     {
-        if (SOURCE_LIMIT_UP.equals(source))
+        if (SOURCE_FIRST_SECOND.equals(source) || SOURCE_LIMIT_UP.equals(source))
+        {
+            return 5;
+        }
+        if (SOURCE_SMALL_PULLBACK.equals(source) || SOURCE_TREND.equals(source))
+        {
+            return 4;
+        }
+        if (SOURCE_WATCH.equals(source))
         {
             return 3;
         }
-        if (SOURCE_LOCKUP_GUIDED.equals(source))
+        if (SOURCE_VOLUME_PRICE.equals(source))
         {
             return 2;
         }
-        if (SOURCE_TREND.equals(source))
+        if (SOURCE_CONTINUOUS_RISE.equals(source))
         {
             return 1;
         }
         return 0;
+    }
+
+    private List<Result> passed(List<Result> results, String source)
+    {
+        return results.stream()
+                .filter(r -> r.rejectReason == null && source.equals(r.source))
+                .sorted(Comparator.comparingDouble((Result r) -> r.score).reversed())
+                .collect(Collectors.toList());
+    }
+
+    private long countSource(List<StockRecommendPool> candidates, String source)
+    {
+        return candidates.stream().filter(r -> source.equals(r.getSource())).count();
+    }
+
+    private boolean isFirstSecondSource(String source)
+    {
+        return SOURCE_FIRST_SECOND.equals(source) || SOURCE_LIMIT_UP.equals(source);
+    }
+
+    private void appendQuota(List<Result> picked, List<Result> passed, int quota, Set<String> pickedCodes)
+    {
+        if (passed == null || passed.isEmpty() || quota <= 0)
+        {
+            return;
+        }
+        int count = 0;
+        for (Result r : passed)
+        {
+            if (count >= quota)
+            {
+                break;
+            }
+            if (pickedCodes.add(r.code))
+            {
+                picked.add(r);
+                count++;
+            }
+        }
     }
 
     private List<Result> takeQuota(List<Result> list, int quota)
@@ -514,7 +621,8 @@ public class StockTailRecommendServiceImpl implements IStockTailRecommendService
         {
             sb.append(i++).append(". ")
                     .append(r.sourceLabel()).append(" ")
-                    .append(nameMap.getOrDefault(r.code, "")).append("（").append(r.code).append("）\n");
+                    .append(nameMap.getOrDefault(r.code, "")).append("（").append(r.code).append("）")
+                    .append(r.unlockNote()).append("\n");
         }
         sb.append("\n");
         // 第二段：明细指标（含"已经涨了多少"与"离5日线多远"，用于判断追高风险）
@@ -525,6 +633,7 @@ public class StockTailRecommendServiceImpl implements IStockTailRecommendService
             sb.append(i++).append(". ")
                     .append(r.sourceLabel()).append(" ")
                     .append(nameMap.getOrDefault(r.code, "")).append("(").append(r.code).append(")")
+                    .append(r.unlockNote())
                     .append("  涨").append(String.format("%.2f", r.closePct)).append("%")
                     .append("  5日").append(r.gain5d == null ? "-" : String.format("%+.2f", r.gain5d)).append("%")
                     .append("  乖离").append(r.biasMa5 == null ? "-" : String.format("%+.2f", r.biasMa5)).append("%")
@@ -563,6 +672,20 @@ public class StockTailRecommendServiceImpl implements IStockTailRecommendService
     /**
      * 落库推荐快照：推荐与被挡的候选都记录，次日回填后可直接对比两组的实际表现
      */
+    private List<Result> dedupeResults(List<Result> analyzed, List<Result> picked)
+    {
+        Map<String, Result> unique = new LinkedHashMap<>();
+        for (Result r : picked)
+        {
+            unique.put(r.code, r);
+        }
+        for (Result r : analyzed)
+        {
+            unique.putIfAbsent(r.code, r);
+        }
+        return new ArrayList<>(unique.values());
+    }
+
     private void saveRecords(List<Result> analyzed, List<Result> picked, LocalDate endDate,
                              LocalDate prevDate, Map<String, String> nameMap)
     {
@@ -832,28 +955,38 @@ public class StockTailRecommendServiceImpl implements IStockTailRecommendService
     {
         String dailyGroupName = groupName + "_" + endDate;
         String[] codes = picked.stream().map(r -> r.code).toArray(String[]::new);
-        long trendPicked = picked.stream().filter(r -> SOURCE_TREND.equals(r.source)).count();
-        long limitUpPicked = picked.stream().filter(r -> SOURCE_LIMIT_UP.equals(r.source)).count();
-        long guidedPicked = picked.stream().filter(r -> SOURCE_LOCKUP_GUIDED.equals(r.source)).count();
+        long continuousPicked = countPicked(picked, SOURCE_CONTINUOUS_RISE);
+        long volumePricePicked = countPicked(picked, SOURCE_VOLUME_PRICE);
+        long watchPicked = countPicked(picked, SOURCE_WATCH);
+        long smallPullbackPicked = countPicked(picked, SOURCE_SMALL_PULLBACK);
+        long firstSecondPicked = countPicked(picked, SOURCE_FIRST_SECOND);
         StockGroup group = new StockGroup();
         group.setGroupName(dailyGroupName);
         group.setStockCodes(codes);
         group.setCreateBy("system");
         group.setRemark(String.format(
-                "基准日%s；趋势%d只+涨停%d只+解禁引导%d只；趋势规则：涨幅%.1f~%.1f%%+高开≤%.1f%%+成交额≥%.1f亿+5日涨幅≤%.0f%%+乖离≤%.0f%%；涨停规则：回调承接；解禁引导：温和多头+低振幅；命中%d",
-                prevDate, trendPicked, limitUpPicked, guidedPicked, minGain, maxCloseGain, maxOpenGain,
+                "基准日%s；连涨%d+量价%d+观察%d+小幅%d+首板%d；尾盘强度：涨幅%.1f~%.1f%%+高开≤%.1f%%+成交额≥%.1f亿+5日涨幅≤%.0f%%+乖离≤%.0f%%；首板二板：回调承接；命中%d",
+                prevDate, continuousPicked, volumePricePicked, watchPicked, smallPullbackPicked,
+                firstSecondPicked, minGain, maxCloseGain, maxOpenGain,
                 minTurnoverAmount, maxGain5d, maxBiasMa5, hitCount));
         stockGroupService.insertGroup(group);
 
-        log.info("生成尾盘推荐分组 [{}]，推荐 {} 只（趋势 {} / 涨停 {} / 解禁引导 {}，命中 {} 只）",
-                dailyGroupName, picked.size(), trendPicked, limitUpPicked, guidedPicked, hitCount);
+        log.info("生成尾盘推荐分组 [{}]，推荐 {} 只（连涨 {} / 量价 {} / 观察 {} / 小幅 {} / 首板 {}，命中 {} 只）",
+                dailyGroupName, picked.size(), continuousPicked, volumePricePicked, watchPicked,
+                smallPullbackPicked, firstSecondPicked, hitCount);
         for (Result r : picked)
         {
-            log.info("    [{}] {} 涨{}% 5日{}% 乖离{}% 收盘位{} 尾盘{}% 量比{} 换手{}% 评分{}",
-                    r.source, r.code, fmt(r.closePct), fmtOrDash(r.gain5d), fmtOrDash(r.biasMa5),
-                    fmt(r.closePos), fmt(r.tailChange), r.volumeRatio == null ? "-" : fmt(r.volumeRatio),
+            log.info("    {} {} {} 涨{}% 5日{}% 乖离{}% 收盘位{} 尾盘{}% 量比{} 换手{}% 评分{}",
+                    r.sourceLabel(), r.code, r.unlockNote(), fmt(r.closePct), fmtOrDash(r.gain5d),
+                    fmtOrDash(r.biasMa5), fmt(r.closePos), fmt(r.tailChange),
+                    r.volumeRatio == null ? "-" : fmt(r.volumeRatio),
                     r.turnoverRate == null ? "-" : fmt(r.turnoverRate), fmt(r.score));
         }
+    }
+
+    private long countPicked(List<Result> picked, String source)
+    {
+        return picked.stream().filter(r -> source.equals(r.source)).count();
     }
 
     private String fmt(double v)
@@ -1041,18 +1174,54 @@ public class StockTailRecommendServiceImpl implements IStockTailRecommendService
         private double score;
         /** 淘汰原因：null 表示通过全部过滤 */
         private String rejectReason;
+        private String unlockDate;
+        private Integer unlockDays;
+        private Double unlockRatio;
+        private boolean unlockAlert;
 
         private String sourceLabel()
         {
+            if (SOURCE_FIRST_SECOND.equals(source))
+            {
+                return "[首板]";
+            }
             if (SOURCE_LIMIT_UP.equals(source))
             {
                 return "[涨停]";
+            }
+            if (SOURCE_SMALL_PULLBACK.equals(source) || SOURCE_TREND.equals(source))
+            {
+                return "[小幅]";
+            }
+            if (SOURCE_WATCH.equals(source))
+            {
+                return "[观察]";
+            }
+            if (SOURCE_VOLUME_PRICE.equals(source))
+            {
+                return "[量价]";
+            }
+            if (SOURCE_CONTINUOUS_RISE.equals(source))
+            {
+                return "[连涨]";
             }
             if (SOURCE_LOCKUP_GUIDED.equals(source))
             {
                 return "[解禁]";
             }
-            return "[趋势]";
+            return "[其他]";
+        }
+
+        private String unlockNote()
+        {
+            if (unlockDate == null)
+            {
+                return "";
+            }
+            String ratio = unlockRatio == null ? "" : String.format("，比例%.1f%%", unlockRatio * 100);
+            return unlockAlert
+                    ? String.format(" · 临近解禁%s（%s天%s）", unlockDate, unlockDays, ratio)
+                    : String.format(" · 解禁%s（%s天%s）", unlockDate, unlockDays, ratio);
         }
     }
 }

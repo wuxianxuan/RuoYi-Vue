@@ -158,6 +158,33 @@
         and date(trade_time) &lt; #{endDate}
     </select>
 
+    <select id="selectNextTradeDateAfter" resultType="java.lang.String">
+        select date_format(min(date(trade_time)), '%Y-%m-%d')
+        from stock_kline
+        where kline_type = 'D'
+          and date(trade_time) &gt; #{date}
+    </select>
+
+    <select id="selectDistinctTradeDates" resultType="java.lang.String">
+        select d from (
+            select distinct date_format(date(trade_time), '%Y-%m-%d') as d
+            from stock_kline
+            where kline_type = 'D'
+              and date(trade_time) between #{startDate} and #{endDate}
+        ) t
+        order by d asc
+    </select>
+
+    <select id="selectDistinctMinuteDates" resultType="java.lang.String">
+        select d from (
+            select distinct date_format(date(trade_time), '%Y-%m-%d') as d
+            from stock_kline
+            where kline_type = 'm5'
+              and date(trade_time) between #{startDate} and #{endDate}
+        ) t
+        order by d asc
+    </select>
+
     <select id="selectMaxMinuteTime" resultType="java.util.Map">
         select stock_code as stockCode,
                max(trade_time) as maxTime

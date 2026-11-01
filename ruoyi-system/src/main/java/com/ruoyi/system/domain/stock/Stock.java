@@ -40,6 +40,10 @@ public class Stock extends BaseEntity
     @Excel(name = "所属分组", width = 20, sort = 6)
     private String groupNamesStr;
 
+    /** 最新推荐池来源（非持久化，多个来源用 / 分隔） */
+    @Excel(name = "推荐来源", sort = 7)
+    private String recommendSource;
+
     /** 现价 */
     @Excel(name = "现价", sort = 11)
     private BigDecimal currentPrice;
@@ -247,6 +251,16 @@ public class Stock extends BaseEntity
     public void setGroupNamesStr(String groupNamesStr)
     {
         this.groupNamesStr = groupNamesStr;
+    }
+
+    public String getRecommendSource()
+    {
+        return recommendSource;
+    }
+
+    public void setRecommendSource(String recommendSource)
+    {
+        this.recommendSource = recommendSource;
     }
 
     public Long[] getGroupIds()
