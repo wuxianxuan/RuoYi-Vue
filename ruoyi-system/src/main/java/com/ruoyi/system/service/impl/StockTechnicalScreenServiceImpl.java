@@ -4,11 +4,9 @@ import com.ruoyi.system.domain.stock.Stock;
 import com.ruoyi.system.domain.stock.StockGroup;
 import com.ruoyi.system.domain.stock.StockKline;
 import com.ruoyi.system.domain.stock.StockLimitUpRecord;
-import com.ruoyi.system.domain.stock.StockRisingState;
 import com.ruoyi.system.mapper.StockKlineMapper;
 import com.ruoyi.system.mapper.StockLimitUpRecordMapper;
 import com.ruoyi.system.mapper.StockMapper;
-import com.ruoyi.system.mapper.StockRisingStateMapper;
 import com.ruoyi.system.service.IStockGroupService;
 import com.ruoyi.system.service.IStockTechnicalScreenService;
 import org.slf4j.Logger;
@@ -51,9 +49,6 @@ public class StockTechnicalScreenServiceImpl implements IStockTechnicalScreenSer
 
     @Autowired
     private IStockGroupService stockGroupService;
-
-    @Autowired
-    private StockRisingStateMapper stockRisingStateMapper;
 
     @Autowired
     private StockLimitUpRecordMapper stockLimitUpRecordMapper;
@@ -175,7 +170,7 @@ public class StockTechnicalScreenServiceImpl implements IStockTechnicalScreenSer
         Set<String> watchCodes = new LinkedHashSet<>();
         Set<String> smallPullbackCodes = new LinkedHashSet<>();
         Set<String> firstSecondCodes = new LinkedHashSet<>();
-        List<StockRisingState> smallPullbackStates = new ArrayList<>();        for (Map.Entry<String, List<StockKline>> entry : byCode.entrySet())
+        for (Map.Entry<String, List<StockKline>> entry : byCode.entrySet())
         {
             List<StockKline> bars = entry.getValue();
             bars.sort(Comparator.comparing(StockKline::getTradeTime));
@@ -206,7 +201,6 @@ public class StockTechnicalScreenServiceImpl implements IStockTechnicalScreenSer
             if (run != null)
             {
                 smallPullbackCodes.add(entry.getKey());
-                smallPullbackStates.add(toRisingState(entry.getKey(), run));
             }
         }
 
@@ -224,12 +218,6 @@ public class StockTechnicalScreenServiceImpl implements IStockTechnicalScreenSer
                 String.format("至少%d日，上涨日或回调≤%.1f%%，回调次数按每4日1次控制，每日收盘后更新",
                         smallPullbackMinDays, smallPullbackMaxDrop),
                 new ArrayList<>(smallPullbackCodes));
-
-        stockRisingStateMapper.deleteAll();
-        if (!smallPullbackStates.isEmpty())
-        {
-            stockRisingStateMapper.insertBatch(smallPullbackStates);
-        }
 
         // 当日首板/二板：直接读财联社涨停记录，只保留 1 板/2 板
         List<StockLimitUpRecord> limitUpRecords = stockLimitUpRecordMapper.selectByTradeDate(dataDate.toString());
@@ -324,49 +312,11 @@ public class StockTechnicalScreenServiceImpl implements IStockTechnicalScreenSer
                 continue;
             }
 
-            double high = -Double.MAX_VALUE;
-            double low = Double.MAX_VALUE;
-            int highIdx = from;
-            int lowIdx = from;
-            for (int i = from; i < n; i++)
-            {
-                double close = bars.get(i).getClosePrice().doubleValue();
-                if (close > high)
-                {
-                    high = close;
-                    highIdx = i;
-                }
-                if (close < low)
-                {
-                    low = close;
-                    lowIdx = i;
-                }
-            }
             SmallPullbackRun run = new SmallPullbackRun();
             run.length = len;
-            run.high = high;
-            run.low = low;
-            run.highDate = toDateString(bars.get(highIdx));
-            run.lowDate = toDateString(bars.get(lowIdx));
-            run.enterDate = toDateString(bars.get(from));
-            run.stop = low * 0.98;
             return run;
         }
         return null;
-    }
-
-    private StockRisingState toRisingState(String code, SmallPullbackRun run)
-    {
-        StockRisingState state = new StockRisingState();
-        state.setStockCode(code);
-        state.setStatus("上升");
-        state.setHighPrice(run.high);
-        state.setHighDate(run.highDate);
-        state.setLowPrice(run.low);
-        state.setLowDate(run.lowDate);
-        state.setEnterDate(run.enterDate);
-        state.setStopPrice(run.stop);
-        return state;
     }
 
     private double pctChange(StockKline current, StockKline prev)
@@ -379,20 +329,9 @@ public class StockTechnicalScreenServiceImpl implements IStockTechnicalScreenSer
         return (current.getClosePrice().doubleValue() / prevClose - 1) * 100;
     }
 
-    private String toDateString(StockKline bar)
-    {
-        return new java.sql.Date(bar.getTradeTime().getTime()).toLocalDate().toString();
-    }
-
     private static class SmallPullbackRun
     {
         private int length;
-        private double high;
-        private double low;
-        private String highDate;
-        private String lowDate;
-        private String enterDate;
-        private double stop;
     }
 
     /**

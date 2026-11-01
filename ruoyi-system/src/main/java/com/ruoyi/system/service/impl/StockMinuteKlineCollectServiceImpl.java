@@ -4,11 +4,9 @@ import com.ruoyi.system.datasource.TencentKlineDataSource;
 import com.ruoyi.system.domain.stock.Stock;
 import com.ruoyi.system.domain.stock.StockKline;
 import com.ruoyi.system.domain.stock.StockLimitUpRecord;
-import com.ruoyi.system.domain.stock.StockRisingState;
 import com.ruoyi.system.mapper.StockKlineMapper;
 import com.ruoyi.system.mapper.StockLimitUpRecordMapper;
 import com.ruoyi.system.mapper.StockMapper;
-import com.ruoyi.system.mapper.StockRisingStateMapper;
 import com.ruoyi.system.service.IStockMinuteKlineCollectService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -34,9 +32,7 @@ import java.util.stream.Collectors;
 /**
  * 分时K线增量落库实现
  *
- * 候选范围（取并集）：
- *  1. 最近 days 个交易日涨停过的股票 —— 服务首板/二板回调策略；
- *  2. stock_rising_state 里的全部池内股票 —— 服务趋势上升策略的后续盘口分析。
+ * 候选范围：最近 days 个交易日涨停过的股票，服务首板/二板回调策略；全市场采集时以全市场为准。
  *
  * 增量策略：先查每只票库中已有的最大分时时间，只写更晚的 bar。
  * 首次运行会补齐腾讯接口能给的最近 ~320 根（约 7 个交易日），之后每天只写当天新增。
@@ -60,9 +56,6 @@ public class StockMinuteKlineCollectServiceImpl implements IStockMinuteKlineColl
     private StockLimitUpRecordMapper stockLimitUpRecordMapper;
 
     @Autowired
-    private StockRisingStateMapper stockRisingStateMapper;
-
-    @Autowired
     private StockMapper stockMapper;
 
     /** 分时K线类型 */
@@ -72,10 +65,6 @@ public class StockMinuteKlineCollectServiceImpl implements IStockMinuteKlineColl
     /** 是否启用分时落库 */
     @Value("${stock.minute-collect.enabled:true}")
     private boolean enabled;
-
-    /** 是否纳入趋势上涨池 */
-    @Value("${stock.minute-collect.include-pool:true}")
-    private boolean includePool;
 
     /** 是否全市场股票（默认 true：不确定后续分析用到哪些，全量采集） */
     @Value("${stock.minute-collect.include-all:true}")
@@ -188,20 +177,6 @@ public class StockMinuteKlineCollectServiceImpl implements IStockMinuteKlineColl
                 break;
             }
             cursor = prev;
-        }
-        if (includePool)
-        {
-            List<StockRisingState> states = stockRisingStateMapper.selectAll();
-            if (states != null)
-            {
-                for (StockRisingState st : states)
-                {
-                    if (st.getStockCode() != null)
-                    {
-                        codes.add(st.getStockCode());
-                    }
-                }
-            }
         }
         return codes;
     }

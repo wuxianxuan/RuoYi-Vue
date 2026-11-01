@@ -82,9 +82,6 @@ public class StockTailRecommendServiceImpl implements IStockTailRecommendService
 
     private static final double YI = 100000000d;
 
-    private static final String SOURCE_TREND = "TREND";
-    private static final String SOURCE_LIMIT_UP = "LIMIT_UP";
-    private static final String SOURCE_LOCKUP_GUIDED = "LOCKUP_GUIDED";
     private static final String SOURCE_CONTINUOUS_RISE = "CONTINUOUS_RISE";
     private static final String SOURCE_VOLUME_PRICE = "VOLUME_PRICE";
     private static final String SOURCE_WATCH = "WATCH";
@@ -186,18 +183,6 @@ public class StockTailRecommendServiceImpl implements IStockTailRecommendService
     /** 理想涨幅(%)：评分时涨幅最优点，偏离越远得分越低 */
     @Value("${stock.tail-recommend.ideal-gain:2.5}")
     private double idealGain;
-
-    /** 趋势来源最终推荐名额 */
-    @Value("${stock.tail-recommend.trend-quota:5}")
-    private int trendQuota;
-
-    /** 涨停首二板来源最终推荐名额 */
-    @Value("${stock.tail-recommend.limit-up-quota:5}")
-    private int limitUpQuota;
-
-    /** 解禁引导来源最终推荐名额（实验性，给 2 个名额蹭一波） */
-    @Value("${stock.tail-recommend.lockup-quota:2}")
-    private int lockupQuota;
 
     @Value("${stock.tail-recommend.continuous-quota:2}")
     private int continuousQuota;
@@ -492,31 +477,6 @@ public class StockTailRecommendServiceImpl implements IStockTailRecommendService
         }
     }
 
-    private int sourcePriority(String source)
-    {
-        if (SOURCE_FIRST_SECOND.equals(source) || SOURCE_LIMIT_UP.equals(source))
-        {
-            return 5;
-        }
-        if (SOURCE_SMALL_PULLBACK.equals(source) || SOURCE_TREND.equals(source))
-        {
-            return 4;
-        }
-        if (SOURCE_WATCH.equals(source))
-        {
-            return 3;
-        }
-        if (SOURCE_VOLUME_PRICE.equals(source))
-        {
-            return 2;
-        }
-        if (SOURCE_CONTINUOUS_RISE.equals(source))
-        {
-            return 1;
-        }
-        return 0;
-    }
-
     private List<Result> passed(List<Result> results, String source)
     {
         return results.stream()
@@ -532,7 +492,7 @@ public class StockTailRecommendServiceImpl implements IStockTailRecommendService
 
     private boolean isFirstSecondSource(String source)
     {
-        return SOURCE_FIRST_SECOND.equals(source) || SOURCE_LIMIT_UP.equals(source);
+        return SOURCE_FIRST_SECOND.equals(source);
     }
 
     private void appendQuota(List<Result> picked, List<Result> passed, int quota, Set<String> pickedCodes)
@@ -554,19 +514,6 @@ public class StockTailRecommendServiceImpl implements IStockTailRecommendService
                 count++;
             }
         }
-    }
-
-    private List<Result> takeQuota(List<Result> list, int quota)
-    {
-        if (list == null || list.isEmpty() || quota <= 0)
-        {
-            return new ArrayList<>();
-        }
-        if (list.size() <= quota)
-        {
-            return list;
-        }
-        return new ArrayList<>(list.subList(0, quota));
     }
 
     private Map<String, StockKline> loadLimitUpDayBars(List<String> codes, LocalDate prevDate)
@@ -1185,11 +1132,7 @@ public class StockTailRecommendServiceImpl implements IStockTailRecommendService
             {
                 return "[首板]";
             }
-            if (SOURCE_LIMIT_UP.equals(source))
-            {
-                return "[涨停]";
-            }
-            if (SOURCE_SMALL_PULLBACK.equals(source) || SOURCE_TREND.equals(source))
+            if (SOURCE_SMALL_PULLBACK.equals(source))
             {
                 return "[小幅]";
             }
@@ -1204,10 +1147,6 @@ public class StockTailRecommendServiceImpl implements IStockTailRecommendService
             if (SOURCE_CONTINUOUS_RISE.equals(source))
             {
                 return "[连涨]";
-            }
-            if (SOURCE_LOCKUP_GUIDED.equals(source))
-            {
-                return "[解禁]";
             }
             return "[其他]";
         }

@@ -51,15 +51,11 @@
                        when 'WATCH' then '观察'
                        when 'VOLUME_PRICE' then '量价'
                        when 'CONTINUOUS_RISE' then '连涨'
-                       when 'TREND' then '趋势'
-                       when 'LIMIT_UP' then '涨停'
-                       when 'LOCKUP_GUIDED' then '解禁'
                        else p.source end
                        order by case p.source
                            when 'FIRST_SECOND' then 1 when 'SMALL_PULLBACK' then 2
                            when 'WATCH' then 3 when 'VOLUME_PRICE' then 4
-                           when 'CONTINUOUS_RISE' then 5 when 'TREND' then 6
-                           when 'LIMIT_UP' then 7 when 'LOCKUP_GUIDED' then 8 else 9 end
+                           when 'CONTINUOUS_RISE' then 5 else 9 end
                        separator '/') as recommend_source
             from stock_recommend_pool p
             where p.target_date = (select max(target_date) from stock_recommend_pool)
@@ -131,9 +127,6 @@
                 when rp.recommend_source like '%观察%' then 3
                 when rp.recommend_source like '%量价%' then 4
                 when rp.recommend_source like '%连涨%' then 5
-                when rp.recommend_source like '%趋势%' then 6
-                when rp.recommend_source like '%涨停%' then 7
-                when rp.recommend_source like '%解禁%' then 8
                 else 9
             end asc,
             ifnull(s.max_limit_up_board, 0) desc,
@@ -284,11 +277,9 @@
                s.turnover_rate, s.volume_ratio, s.amplitude,
                s.turnover_amount, s.circulating_shares,
                s.create_by, s.create_time, s.update_by, s.update_time, s.remark,
-               st.stop_price as stopPrice,
                rp.recommend_source
         from stock s
                  inner join stock_group_stock sgs on s.stock_code = sgs.stock_code
-                 left join stock_rising_state st on st.stock_code = s.stock_code
                  <include refid="latestPoolSourceJoin"/>
         where sgs.group_id = #{groupId}
         order by s.id desc

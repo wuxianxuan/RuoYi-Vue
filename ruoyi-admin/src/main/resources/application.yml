@@ -175,22 +175,6 @@ stock:
     page-size: 500
     # 每次同步未来多少天
     sync-days: 120
-    # 风险过滤窗口：未来 N 天内
-    risk-window-days: 20
-    # 风险过滤阈值：解禁比例（占总股本）>= 该值则剔除候选
-    risk-min-ratio: 0.05
-    # 解禁前「庄家引导拉升」子信号（实验性，严格过滤后给 2 个尾盘名额）
-    guided:
-      # 解禁日窗口：未来 10~30 天
-      window-start-days: 10
-      window-end-days: 30
-      # 解禁比例区间（占总股本）
-      min-ratio: 0.03
-      max-ratio: 0.10
-      # 最低综合评分
-      min-score: 0.78
-      # 最多入池数量
-      size: 3
   # 全市场股票列表/新股同步（基础页不再手工新增）
   list-sync:
     api-url: https://push2.eastmoney.com/api/qt/clist/get
@@ -233,35 +217,22 @@ stock:
     small-pullback-max-drop: 2.0
     # 首板二板：当日涨停记录中只保留 1 板/2 板
     first-second-group: 首板二板
-  # 次日推荐池（119 盘后生成，117 次日盘中消费）
+  # 次日推荐池（任务6 盘后生成，任务7 次日盘中消费）
   recommend-pool:
     # 推荐池分组名前缀（实际名称为 前缀_目标交易日）
     group-name: 次日推荐池
-    # 趋势来源读取的固定分组（由技术选股任务维护）
-    trend-group-name: 连续上涨带小幅回调
-    # 趋势来源最多入池数量
-    trend-size: 30
-    # 涨停来源最多入池数量
-    limit-up-size: 30
     # 5 个技术分组的入池上限
     continuous-size: 12
     volume-price-size: 12
     watch-size: 10
     small-pullback-size: 12
     first-second-size: 20
-    # 抗追高：近5日累计涨幅上限(%)、相对MA20乖离上限(%)
-    max-gain-5d: 15.0
-    max-bias-ma20: 12.0
     # 换手率门槛（按流通市值分档）
     min-turnover-rate: 3.0
     small-cap-turnover-rate: 5.0
     large-cap-turnover-rate: 1.5
     small-cap-yi: 50
     large-cap-yi: 200
-    # 是否排除 ST
-    exclude-st: true
-    # 排除的板块代码前缀
-    exclude-code-prefixes: 300,301,688,689
   # 分时K线增量落库（由 stockKlineSyncTask 在日K同步完成后调用）
   # 默认全市场采集（不确定后续分析用到哪些股票），只写库中尚不存在的 bar
   minute-collect:
@@ -271,8 +242,6 @@ stock:
     include-all: true
     # 分时K线类型（写入 stock_kline.kline_type）
     minute-type: m5
-    # include-all=false 时，是否纳入趋势上涨池（stock_rising_state）
-    include-pool: true
     # 每只票每次拉取的 bar 数量（96=最近2天，响应体积约为320根的1/3）
     fetch-bars: 96
     # 并行线程数（日K同步用50，分时对齐后全市场约3-5分钟）
