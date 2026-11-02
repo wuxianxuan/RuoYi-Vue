@@ -194,7 +194,6 @@ public class StockTailRecommendEvalServiceImpl implements IStockTailRecommendEva
         logCohort("推荐组", picked);
         logCohort("推荐组-连涨", filterSource(picked, "CONTINUOUS_RISE"));
         logCohort("推荐组-量价", filterSource(picked, "VOLUME_PRICE"));
-        logCohort("推荐组-观察", filterSource(picked, "WATCH"));
         logCohort("推荐组-小幅", filterSource(picked, "SMALL_PULLBACK"));
         logCohort("推荐组-首板", filterSource(picked, "FIRST_SECOND"));
         logCohort("被挡组", rejected);

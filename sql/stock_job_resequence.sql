@@ -11,7 +11,7 @@ VALUES
 (2,  '2.涨停采集(16:00)', 'DEFAULT', 'stockLimitUpCollectTask.syncLimitUpData("7")', '0 0 16 ? * MON-FRI', '3', '1', '0', 'system', sysdate(), '财联社涨停记录，供涨停池与连板字段'),
 (3,  '3.股票列表同步(周五16:05)', 'DEFAULT', 'stockListSyncTask.sync()', '0 5 16 ? * FRI', '3', '1', '0', 'system', sysdate(), '东财全量代码/名称，补齐新股'),
 (4,  '4.解禁日程同步(16:20)', 'DEFAULT', 'stockLockupSyncTask.sync()', '0 20 16 ? * MON-FRI', '3', '1', '0', 'system', sysdate(), '东财 RPT_LIFT_STAGE，未来120天'),
-(5,  '5.技术选股分组(16:40)', 'DEFAULT', 'stockTechnicalScreenTask.screen()', '0 40 16 ? * MON-FRI', '3', '1', '0', 'system', sysdate(), '维护5个技术选股分组'),
+(5,  '5.技术选股分组(16:40)', 'DEFAULT', 'stockTechnicalScreenTask.screen()', '0 40 16 ? * MON-FRI', '3', '1', '0', 'system', sysdate(), '维护4个技术选股分组'),
 (6,  '6.次日推荐池(17:00)', 'DEFAULT', 'stockRecommendPoolTask.execute()', '0 0 17 ? * MON-FRI', '3', '1', '0', 'system', sysdate(), '119：趋势30+涨停30+解禁引导，写 stock_recommend_pool'),
 (7,  '7.尾盘推荐(次日14:45)', 'DEFAULT', 'stockTailRecommendTask.execute()', '0 45 14 ? * MON-FRI', '3', '1', '0', 'system', sysdate(), '117：读推荐池+当日分时，固定名额'),
 (8,  '8.尾盘回填(17:10)', 'DEFAULT', 'stockTailRecommendEvalTask.execute()', '0 10 17 ? * MON-FRI', '3', '1', '0', 'system', sysdate(), '118：回填次日表现并按 source 统计'),

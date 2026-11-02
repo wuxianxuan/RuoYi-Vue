@@ -1,7 +1,7 @@
 package com.ruoyi.system.service;
 
 /**
- * 技术选股固定分组维护：连续上涨、量价齐升、观察池、小幅回调、首板二板。
+ * 技术选股固定分组维护：连续上涨、量价齐升、小幅回调、首板二板。
  */
 public interface IStockTechnicalScreenService
 {

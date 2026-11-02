@@ -207,10 +207,6 @@ stock:
     # 量价齐升：至少连续 M 个交易日“上涨且成交量高于前一日”
     volume-price-days: 3
     volume-price-group: 量价齐升
-    # 观察池：连续上涨≥N日 或 量价齐升≥M日
-    watch-group: 观察池
-    watch-consecutive-days: 7
-    watch-volume-price-days: 5
     # 连续上涨带小幅回调：至少5日，单次回调≤2%，每4日最多1次回调
     small-pullback-group: 连续上涨带小幅回调
     small-pullback-min-days: 5
@@ -221,12 +217,10 @@ stock:
   recommend-pool:
     # 推荐池分组名前缀（实际名称为 前缀_目标交易日）
     group-name: 次日推荐池
-    # 5 个技术分组的入池上限
-    continuous-size: 12
-    volume-price-size: 12
-    watch-size: 10
-    small-pullback-size: 12
-    first-second-size: 20
+    # 3 个技术分组的入池上限，总数 50；优先量价/连涨
+    continuous-size: 20
+    volume-price-size: 20
+    small-pullback-size: 10
     # 换手率门槛（按流通市值分档）
     min-turnover-rate: 3.0
     small-cap-turnover-rate: 5.0
@@ -282,6 +276,8 @@ stock:
   tail-recommend:
     # 分组名（固定名，不含日期）
     group-name: 尾盘推荐
+    # 首板二板固定分组
+    first-second-group: 首板二板
     # 规则版本：写入实验记录表，调整参数时同步改这里，便于对比不同参数组合的实际表现
     rule-version: v2
     # 分时K线类型
@@ -313,10 +309,10 @@ stock:
     min-turnover-amount: 1.0
     # 理想涨幅(%)：评分时涨幅最优点，偏离越远得分越低
     ideal-gain: 2.5
-    # 任务7 最终推荐名额：5 个来源分别固定名额，不跨来源补位
-    continuous-quota: 2
-    volume-price-quota: 2
-    watch-quota: 2
+    # 任务7 最终推荐名额：4 个来源分别固定名额，总数 12
+    # 任务7 最终推荐名额：首板4 + 量价3 + 连涨3 + 小幅2 = 12
+    continuous-quota: 3
+    volume-price-quota: 3
     small-pullback-quota: 2
     first-second-quota: 4
     # 并行抓取分时K线的线程数

@@ -74,15 +74,6 @@ public class StockTechnicalScreenServiceImpl implements IStockTechnicalScreenSer
     @Value("${stock.technical-screen.volume-price-group:量价齐升}")
     private String volumePriceGroup;
 
-    @Value("${stock.technical-screen.watch-group:观察池}")
-    private String watchGroup;
-
-    @Value("${stock.technical-screen.watch-consecutive-days:7}")
-    private int watchConsecutiveDays;
-
-    @Value("${stock.technical-screen.watch-volume-price-days:5}")
-    private int watchVolumePriceDays;
-
     @Value("${stock.technical-screen.small-pullback-group:连续上涨带小幅回调}")
     private String smallPullbackGroup;
 
@@ -113,8 +104,7 @@ public class StockTechnicalScreenServiceImpl implements IStockTechnicalScreenSer
             return;
         }
         LocalDate dataDate = LocalDate.parse(maxTradeDate);
-        int maxDays = Math.max(Math.max(consecutiveDays, volumePriceDays),
-                Math.max(watchConsecutiveDays, watchVolumePriceDays));
+        int maxDays = Math.max(consecutiveDays, volumePriceDays);
 
         List<String> marketList = parseList(markets);
         List<Stock> stocks = stockMapper.selectStocksByMarkets(marketList);
@@ -167,9 +157,23 @@ public class StockTechnicalScreenServiceImpl implements IStockTechnicalScreenSer
 
         Set<String> consecutiveCodes = new LinkedHashSet<>();
         Set<String> volumePriceCodes = new LinkedHashSet<>();
-        Set<String> watchCodes = new LinkedHashSet<>();
         Set<String> smallPullbackCodes = new LinkedHashSet<>();
         Set<String> firstSecondCodes = new LinkedHashSet<>();
+
+        // 当日涨停股不再进入连涨/量价/小幅回调，避免与首板二板重叠
+        List<StockLimitUpRecord> limitUpRecords = stockLimitUpRecordMapper.selectByTradeDate(dataDate.toString());
+        Set<String> todayLimitUpCodes = new LinkedHashSet<>();
+        if (limitUpRecords != null)
+        {
+            for (StockLimitUpRecord record : limitUpRecords)
+            {
+                if (record.getSecuCode() != null && candidateCodes.contains(record.getSecuCode()))
+                {
+                    todayLimitUpCodes.add(record.getSecuCode());
+                }
+            }
+        }
+
         for (Map.Entry<String, List<StockKline>> entry : byCode.entrySet())
         {
             List<StockKline> bars = entry.getValue();
@@ -184,23 +188,23 @@ public class StockTechnicalScreenServiceImpl implements IStockTechnicalScreenSer
                 // 停牌/无当日K线的股票不纳入
                 continue;
             }
+            String code = entry.getKey();
+            if (todayLimitUpCodes.contains(code))
+            {
+                continue;
+            }
             if (hasConsecutiveRise(bars, consecutiveDays))
             {
-                consecutiveCodes.add(entry.getKey());
+                consecutiveCodes.add(code);
             }
             if (hasVolumePriceRise(bars, volumePriceDays))
             {
-                volumePriceCodes.add(entry.getKey());
-            }
-            if (hasConsecutiveRise(bars, watchConsecutiveDays)
-                    || hasVolumePriceRise(bars, watchVolumePriceDays))
-            {
-                watchCodes.add(entry.getKey());
+                volumePriceCodes.add(code);
             }
             SmallPullbackRun run = findSmallPullbackRun(bars);
             if (run != null)
             {
-                smallPullbackCodes.add(entry.getKey());
+                smallPullbackCodes.add(code);
             }
         }
 
@@ -210,17 +214,12 @@ public class StockTechnicalScreenServiceImpl implements IStockTechnicalScreenSer
         overwriteGroup(volumePriceGroup,
                 String.format("连续%d日量价齐升（收阳或收盘高于昨收，且成交量放大），每日收盘后更新", volumePriceDays),
                 new ArrayList<>(volumePriceCodes));
-        overwriteGroup(watchGroup,
-                String.format("连续上涨≥%d日 或 量价齐升≥%d日，每日收盘后更新",
-                        watchConsecutiveDays, watchVolumePriceDays),
-                new ArrayList<>(watchCodes));
         overwriteGroup(smallPullbackGroup,
                 String.format("至少%d日，上涨日或回调≤%.1f%%，回调次数按每4日1次控制，每日收盘后更新",
                         smallPullbackMinDays, smallPullbackMaxDrop),
                 new ArrayList<>(smallPullbackCodes));
 
-        // 当日首板/二板：直接读财联社涨停记录，只保留 1 板/2 板
-        List<StockLimitUpRecord> limitUpRecords = stockLimitUpRecordMapper.selectByTradeDate(dataDate.toString());
+        // 当日首板/二板：直接复用上面的涨停记录，只保留 1 板/2 板
         if (limitUpRecords != null)
         {
             for (StockLimitUpRecord record : limitUpRecords)
@@ -250,9 +249,9 @@ public class StockTechnicalScreenServiceImpl implements IStockTechnicalScreenSer
                 "当日首板/二板（剔除 ST、创业板、科创板），每日收盘后更新",
                 new ArrayList<>(firstSecondCodes));
 
-        log.info("技术选股分组完成：数据日={}，连续上涨 {} 只，量价齐升 {} 只，观察池 {} 只，连续上涨带小幅回调 {} 只，首板二板 {} 只（候选 {} 只）",
-                dataDate, consecutiveCodes.size(), volumePriceCodes.size(), watchCodes.size(),
-                smallPullbackCodes.size(), firstSecondCodes.size(), codes.size());
+        log.info("技术选股分组完成：数据日={}，连续上涨 {} 只，量价齐升 {} 只，连续上涨带小幅回调 {} 只，首板二板 {} 只，剔除当日涨停 {} 只（候选 {} 只）",
+                dataDate, consecutiveCodes.size(), volumePriceCodes.size(),
+                smallPullbackCodes.size(), firstSecondCodes.size(), todayLimitUpCodes.size(), codes.size());
     }
 
     /**

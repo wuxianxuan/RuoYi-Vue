@@ -3,6 +3,7 @@ package com.ruoyi.web.runner;
 import com.ruoyi.system.mapper.StockKlineMapper;
 import com.ruoyi.system.service.IStockTailRecommendEvalService;
 import com.ruoyi.system.service.IStockTailRecommendService;
+import com.ruoyi.system.service.IStockTechnicalScreenService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -30,6 +31,9 @@ public class StockTailBacktestRunner implements ApplicationRunner
 
     @Autowired
     private IStockTailRecommendService stockTailRecommendService;
+
+    @Autowired
+    private IStockTechnicalScreenService stockTechnicalScreenService;
 
     @Autowired
     private IStockTailRecommendEvalService stockTailRecommendEvalService;
@@ -65,6 +69,12 @@ public class StockTailBacktestRunner implements ApplicationRunner
         {
             try
             {
+                // 尾盘用的是“上一交易日的首板二板分组”，回测时先按 prevDate 重算任务5 分组
+                String prevTradeDate = stockKlineMapper.selectMaxTradeDateBefore(date);
+                if (prevTradeDate != null && !prevTradeDate.isEmpty())
+                {
+                    stockTechnicalScreenService.screen(java.time.LocalDate.parse(prevTradeDate));
+                }
                 stockTailRecommendService.execute(date);
                 ok++;
                 log.info("尾盘回测进度：{}/{}，日期 {}", ok, dates.size(), date);
@@ -75,6 +85,8 @@ public class StockTailBacktestRunner implements ApplicationRunner
                 log.error("尾盘回测失败：{}", date, e);
             }
         }
+        // 回测结束后恢复最后交易日分组，避免分组停留在倒数第二天
+        stockTechnicalScreenService.screen(java.time.LocalDate.parse(end));
         try
         {
             stockTailRecommendEvalService.execute();

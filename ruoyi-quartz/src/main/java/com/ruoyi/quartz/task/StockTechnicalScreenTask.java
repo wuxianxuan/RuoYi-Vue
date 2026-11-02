@@ -5,7 +5,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 /**
- * 11. 技术选股固定分组：连续上涨、量价齐升。
+ * 任务5. 技术选股固定分组：连续上涨、量价齐升、小幅回调、首板二板。
  */
 @Component("stockTechnicalScreenTask")
 public class StockTechnicalScreenTask

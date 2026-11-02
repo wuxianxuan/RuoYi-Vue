@@ -33,7 +33,7 @@ import java.util.stream.Collectors;
 /**
  * 次日推荐池实现
  *
- * 5 个来源：连续上涨 / 量价齐升 / 观察池 / 连续上涨带小幅回调 / 首板二板，
+ * 3 个来源：连续上涨 / 量价齐升 / 连续上涨带小幅回调，总数上限 50。
  * 分别读任务5 的固定分组，按入池上限取候选。
  * 解禁不做硬过滤：未来 30 天最近一笔解禁写 reason；0~15 天额外写 unlockAlert 告警，但仍保留。
  *
@@ -46,9 +46,7 @@ public class StockRecommendPoolServiceImpl implements IStockRecommendPoolService
 
     private static final String SOURCE_CONTINUOUS_RISE = "CONTINUOUS_RISE";
     private static final String SOURCE_VOLUME_PRICE = "VOLUME_PRICE";
-    private static final String SOURCE_WATCH = "WATCH";
     private static final String SOURCE_SMALL_PULLBACK = "SMALL_PULLBACK";
-    private static final String SOURCE_FIRST_SECOND = "FIRST_SECOND";
     private static final double YI = 100000000d;
     private static final int DB_BATCH_SIZE = 200;
 
@@ -67,20 +65,14 @@ public class StockRecommendPoolServiceImpl implements IStockRecommendPoolService
     @Value("${stock.recommend-pool.group-name:次日推荐池}")
     private String poolGroupName;
 
-    @Value("${stock.recommend-pool.continuous-size:12}")
+    @Value("${stock.recommend-pool.continuous-size:20}")
     private int continuousSize;
 
-    @Value("${stock.recommend-pool.volume-price-size:12}")
+    @Value("${stock.recommend-pool.volume-price-size:20}")
     private int volumePriceSize;
 
-    @Value("${stock.recommend-pool.watch-size:10}")
-    private int watchSize;
-
-    @Value("${stock.recommend-pool.small-pullback-size:12}")
+    @Value("${stock.recommend-pool.small-pullback-size:10}")
     private int smallPullbackSize;
-
-    @Value("${stock.recommend-pool.first-second-size:20}")
-    private int firstSecondSize;
 
     @Value("${stock.recommend-pool.min-turnover-rate:3}")
     private double minTurnoverRate;
@@ -120,18 +112,21 @@ public class StockRecommendPoolServiceImpl implements IStockRecommendPoolService
         stockRecommendPoolMapper.deleteByTargetDate(java.sql.Date.valueOf(targetDate));
 
         List<StockRecommendPool> pool = new ArrayList<>();
-        pool.addAll(buildGroupPool("连续上涨", SOURCE_CONTINUOUS_RISE, continuousSize));
+        // 优先从量价齐升、连续上涨取，剩余名额再给小幅回调
         pool.addAll(buildGroupPool("量价齐升", SOURCE_VOLUME_PRICE, volumePriceSize));
-        pool.addAll(buildGroupPool("观察池", SOURCE_WATCH, watchSize));
+        pool.addAll(buildGroupPool("连续上涨", SOURCE_CONTINUOUS_RISE, continuousSize));
         pool.addAll(buildGroupPool("连续上涨带小幅回调", SOURCE_SMALL_PULLBACK, smallPullbackSize));
-        pool.addAll(buildGroupPool("首板二板", SOURCE_FIRST_SECOND, firstSecondSize));
+        if (pool.size() > 50)
+        {
+            pool = new ArrayList<>(pool.subList(0, 50));
+        }
 
         // 解禁提示：任何比例都备注；0~15 天额外告警，但不拦截
         applyUnlockNotes(pool, dataDate);
 
         if (pool.isEmpty())
         {
-            log.warn("推荐池为空：5 个技术分组均无候选");
+            log.warn("推荐池为空：3 个技术分组均无候选");
             return;
         }
 
@@ -150,12 +145,10 @@ public class StockRecommendPoolServiceImpl implements IStockRecommendPoolService
 
         Map<String, Long> counts = pool.stream()
                 .collect(Collectors.groupingBy(StockRecommendPool::getSource, Collectors.counting()));
-        String summary = String.format("连续%d/量价%d/观察%d/小幅%d/首板%d",
+        String summary = String.format("连续%d/量价%d/小幅%d",
                 counts.getOrDefault(SOURCE_CONTINUOUS_RISE, 0L),
                 counts.getOrDefault(SOURCE_VOLUME_PRICE, 0L),
-                counts.getOrDefault(SOURCE_WATCH, 0L),
-                counts.getOrDefault(SOURCE_SMALL_PULLBACK, 0L),
-                counts.getOrDefault(SOURCE_FIRST_SECOND, 0L));
+                counts.getOrDefault(SOURCE_SMALL_PULLBACK, 0L));
         createPoolGroup(targetDate, pool, summary);
 
         log.info("推荐池生成完成：{}，合计 {} 只", summary, pool.size());
@@ -174,7 +167,7 @@ public class StockRecommendPoolServiceImpl implements IStockRecommendPoolService
         return latest == null ? null : new java.sql.Date(latest.getTime()).toLocalDate();
     }
 
-    // ==================== 分组来源（5 个技术分组） ====================
+    // ==================== 分组来源（3 个技术分组） ====================
 
     private List<StockRecommendPool> buildGroupPool(String groupName, String source, int limit)
     {
