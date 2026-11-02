@@ -50,7 +50,7 @@ import java.util.stream.Collectors;
 /**
  * 尾盘推荐实现
  *
- * 每个交易日下午 14:45 运行（收盘前），从「首板二板」固定分组 + 任务6 推荐池（连涨/量价/小幅）取候选，
+ * 每个交易日下午 14:45 运行（收盘前），从「首板二板」固定分组 + 任务6 推荐池（连涨/量价）取候选，
  * 拉取当日分时（5分钟）K线，按「尾盘可买 + 不追高」口径筛选；首板二板另走回调承接规则。
  *
  * 一、先排风险（任一不满足直接淘汰）：
@@ -84,7 +84,6 @@ public class StockTailRecommendServiceImpl implements IStockTailRecommendService
 
     private static final String SOURCE_CONTINUOUS_RISE = "CONTINUOUS_RISE";
     private static final String SOURCE_VOLUME_PRICE = "VOLUME_PRICE";
-    private static final String SOURCE_SMALL_PULLBACK = "SMALL_PULLBACK";
     private static final String SOURCE_FIRST_SECOND = "FIRST_SECOND";
 
     @Autowired
@@ -186,14 +185,11 @@ public class StockTailRecommendServiceImpl implements IStockTailRecommendService
     @Value("${stock.tail-recommend.ideal-gain:2.5}")
     private double idealGain;
 
-    @Value("${stock.tail-recommend.continuous-quota:3}")
+    @Value("${stock.tail-recommend.continuous-quota:4}")
     private int continuousQuota;
 
-    @Value("${stock.tail-recommend.volume-price-quota:3}")
+    @Value("${stock.tail-recommend.volume-price-quota:4}")
     private int volumePriceQuota;
-
-    @Value("${stock.tail-recommend.small-pullback-quota:2}")
-    private int smallPullbackQuota;
 
     @Value("${stock.tail-recommend.first-second-quota:4}")
     private int firstSecondQuota;
@@ -217,11 +213,11 @@ public class StockTailRecommendServiceImpl implements IStockTailRecommendService
     {
         LocalDate endDate = parseDate(date);
         log.info("========== 尾盘推荐开始 ==========");
-        log.info("参数：endDate={} minuteType={} 涨幅=[{},{}%) 高开<={} 收盘位>={} 尾盘>={} 量比=[{},{}] 换手=[{},{}]% 5日涨幅<={}% 乖离<={}% 成交额>={}亿 名额=连涨{}+量价{}+小幅{}+首板{}（总12）",
+        log.info("参数：endDate={} minuteType={} 涨幅=[{},{}%) 高开<={} 收盘位>={} 尾盘>={} 量比=[{},{}] 换手=[{},{}]% 5日涨幅<={}% 乖离<={}% 成交额>={}亿 名额=连涨{}+量价{}+首板{}（总12）",
                 endDate, minuteType, minGain, maxCloseGain, maxOpenGain, minClosePos, minTailChange,
                 minVolumeRatio, maxVolumeRatio, minTurnoverRate, maxTurnoverRate,
                 maxGain5d, maxBiasMa5, minTurnoverAmount, continuousQuota, volumePriceQuota,
-                smallPullbackQuota, firstSecondQuota);
+                firstSecondQuota);
 
         // 0. 幂等：当日分组已存在则整轮跳过，避免重复抓取行情、重复发邮件
         String dailyGroupName = groupName + "_" + endDate;
@@ -269,7 +265,7 @@ public class StockTailRecommendServiceImpl implements IStockTailRecommendService
             poolRows = stockRecommendPoolService.selectByTargetDate(latest);
         }
 
-        // 1.2 首板二板直接从任务5 固定分组补入；推荐池只提供连涨/量价/小幅三个来源
+        // 1.2 首板二板直接从任务5 固定分组补入；推荐池只提供连涨/量价两个来源
         poolRows = new ArrayList<>(poolRows);
         StockGroup firstSecond = findGroupByName(firstSecondGroup);
         if (firstSecond != null)
@@ -320,11 +316,10 @@ public class StockTailRecommendServiceImpl implements IStockTailRecommendService
                 .collect(Collectors.toList());
         long continuousCandidates = countSource(candidates, SOURCE_CONTINUOUS_RISE);
         long volumePriceCandidates = countSource(candidates, SOURCE_VOLUME_PRICE);
-        long smallPullbackCandidates = countSource(candidates, SOURCE_SMALL_PULLBACK);
         long firstSecondCandidates = countSource(candidates, SOURCE_FIRST_SECOND);
-        log.info("尾盘候选 {} 条 / {} 只（连涨 {} / 量价 {} / 小幅 {} / 首板 {}）",
+        log.info("尾盘候选 {} 条 / {} 只（连涨 {} / 量价 {} / 首板 {}）",
                 candidates.size(), codes.size(), continuousCandidates, volumePriceCandidates,
-                smallPullbackCandidates, firstSecondCandidates);
+                firstSecondCandidates);
 
         // 3. 预加载昨收、当日快照、历史日K；首板二板额外加载涨停日日K与股票快照
         Map<String, Double> prevCloseMap = loadPrevClose(codes, prevDate);
@@ -378,14 +373,12 @@ public class StockTailRecommendServiceImpl implements IStockTailRecommendService
         // 5. 按来源分别排序、各取固定名额（不跨来源补位，保证来源对比干净）
         List<Result> continuousPassed = passed(results, SOURCE_CONTINUOUS_RISE);
         List<Result> volumePricePassed = passed(results, SOURCE_VOLUME_PRICE);
-        List<Result> smallPullbackPassed = passed(results, SOURCE_SMALL_PULLBACK);
         List<Result> firstSecondPassed = passed(results, SOURCE_FIRST_SECOND);
         List<Result> picked = new ArrayList<>();
         Set<String> pickedCodes = new HashSet<>();
         appendQuota(picked, firstSecondPassed, firstSecondQuota, pickedCodes);
         appendQuota(picked, volumePricePassed, volumePriceQuota, pickedCodes);
         appendQuota(picked, continuousPassed, continuousQuota, pickedCodes);
-        appendQuota(picked, smallPullbackPassed, smallPullbackQuota, pickedCodes);
         if (picked.size() > 12)
         {
             picked = new ArrayList<>(picked.subList(0, 12));
@@ -393,11 +386,10 @@ public class StockTailRecommendServiceImpl implements IStockTailRecommendService
         String funnel = formatRejects(rejects);
         log.info("过滤分布：{}", funnel);
         int hitCount = continuousPassed.size() + volumePricePassed.size()
-                + smallPullbackPassed.size() + firstSecondPassed.size();
-        log.info("命中：连涨 {}（取 {}）/ 量价 {}（取 {}）/ 小幅 {}（取 {}）/ 首板 {}（取 {}），最终 {} 只",
+                + firstSecondPassed.size();
+        log.info("命中：连涨 {}（取 {}）/ 量价 {}（取 {}）/ 首板 {}（取 {}），最终 {} 只",
                 continuousPassed.size(), Math.min(continuousQuota, continuousPassed.size()),
                 volumePricePassed.size(), Math.min(volumePriceQuota, volumePricePassed.size()),
-                smallPullbackPassed.size(), Math.min(smallPullbackQuota, smallPullbackPassed.size()),
                 firstSecondPassed.size(), Math.min(firstSecondQuota, firstSecondPassed.size()),
                 picked.size());
 
@@ -928,22 +920,21 @@ public class StockTailRecommendServiceImpl implements IStockTailRecommendService
         String[] codes = picked.stream().map(r -> r.code).toArray(String[]::new);
         long continuousPicked = countPicked(picked, SOURCE_CONTINUOUS_RISE);
         long volumePricePicked = countPicked(picked, SOURCE_VOLUME_PRICE);
-        long smallPullbackPicked = countPicked(picked, SOURCE_SMALL_PULLBACK);
         long firstSecondPicked = countPicked(picked, SOURCE_FIRST_SECOND);
         StockGroup group = new StockGroup();
         group.setGroupName(dailyGroupName);
         group.setStockCodes(codes);
         group.setCreateBy("system");
         group.setRemark(String.format(
-                "基准日%s；连涨%d+量价%d+小幅%d+首板%d（总12）；尾盘强度：涨幅%.1f~%.1f%%+高开≤%.1f%%+成交额≥%.1f亿+5日涨幅≤%.0f%%+乖离≤%.0f%%；首板二板：回调承接；命中%d",
-                prevDate, continuousPicked, volumePricePicked, smallPullbackPicked,
+                "基准日%s；连涨%d+量价%d+首板%d（总12）；尾盘强度：涨幅%.1f~%.1f%%+高开≤%.1f%%+成交额≥%.1f亿+5日涨幅≤%.0f%%+乖离≤%.0f%%；首板二板：回调承接；命中%d",
+                prevDate, continuousPicked, volumePricePicked,
                 firstSecondPicked, minGain, maxCloseGain, maxOpenGain,
                 minTurnoverAmount, maxGain5d, maxBiasMa5, hitCount));
         stockGroupService.insertGroup(group);
 
-        log.info("生成尾盘推荐分组 [{}]，推荐 {} 只（连涨 {} / 量价 {} / 小幅 {} / 首板 {}，命中 {} 只）",
+        log.info("生成尾盘推荐分组 [{}]，推荐 {} 只（连涨 {} / 量价 {} / 首板 {}，命中 {} 只）",
                 dailyGroupName, picked.size(), continuousPicked, volumePricePicked,
-                smallPullbackPicked, firstSecondPicked, hitCount);
+                firstSecondPicked, hitCount);
         for (Result r : picked)
         {
             log.info("    {} {} {} 涨{}% 5日{}% 乖离{}% 收盘位{} 尾盘{}% 量比{} 换手{}% 评分{}",
@@ -1154,10 +1145,6 @@ public class StockTailRecommendServiceImpl implements IStockTailRecommendService
             if (SOURCE_FIRST_SECOND.equals(source))
             {
                 return "[首板]";
-            }
-            if (SOURCE_SMALL_PULLBACK.equals(source))
-            {
-                return "[小幅]";
             }
             if (SOURCE_VOLUME_PRICE.equals(source))
             {

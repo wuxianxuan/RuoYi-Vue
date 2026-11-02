@@ -48,11 +48,10 @@
                    group_concat(distinct case p.source
                        when 'VOLUME_PRICE' then '量价'
                        when 'CONTINUOUS_RISE' then '连涨'
-                       when 'SMALL_PULLBACK' then '小幅'
                        else p.source end
                        order by case p.source
                            when 'VOLUME_PRICE' then 1 when 'CONTINUOUS_RISE' then 2
-                           when 'SMALL_PULLBACK' then 3 else 9 end
+                           else 9 end
                        separator '/') as recommend_source
             from stock_recommend_pool p
             where p.target_date = (select max(target_date) from stock_recommend_pool)
@@ -121,7 +120,6 @@
             case
                 when rp.recommend_source like '%量价%' then 1
                 when rp.recommend_source like '%连涨%' then 2
-                when rp.recommend_source like '%小幅%' then 3
                 else 9
             end asc,
             ifnull(s.max_limit_up_board, 0) desc,

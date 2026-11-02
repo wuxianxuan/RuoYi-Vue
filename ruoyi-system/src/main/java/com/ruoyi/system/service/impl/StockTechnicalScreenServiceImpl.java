@@ -74,15 +74,6 @@ public class StockTechnicalScreenServiceImpl implements IStockTechnicalScreenSer
     @Value("${stock.technical-screen.volume-price-group:量价齐升}")
     private String volumePriceGroup;
 
-    @Value("${stock.technical-screen.small-pullback-group:连续上涨带小幅回调}")
-    private String smallPullbackGroup;
-
-    @Value("${stock.technical-screen.small-pullback-min-days:5}")
-    private int smallPullbackMinDays;
-
-    @Value("${stock.technical-screen.small-pullback-max-drop:2.0}")
-    private double smallPullbackMaxDrop;
-
     @Value("${stock.technical-screen.first-second-group:首板二板}")
     private String firstSecondGroup;
 
@@ -157,10 +148,9 @@ public class StockTechnicalScreenServiceImpl implements IStockTechnicalScreenSer
 
         Set<String> consecutiveCodes = new LinkedHashSet<>();
         Set<String> volumePriceCodes = new LinkedHashSet<>();
-        Set<String> smallPullbackCodes = new LinkedHashSet<>();
         Set<String> firstSecondCodes = new LinkedHashSet<>();
 
-        // 当日涨停股不再进入连涨/量价/小幅回调，避免与首板二板重叠
+        // 当日涨停股不再进入连涨/量价，避免与首板二板重叠
         List<StockLimitUpRecord> limitUpRecords = stockLimitUpRecordMapper.selectByTradeDate(dataDate.toString());
         Set<String> todayLimitUpCodes = new LinkedHashSet<>();
         if (limitUpRecords != null)
@@ -201,11 +191,6 @@ public class StockTechnicalScreenServiceImpl implements IStockTechnicalScreenSer
             {
                 volumePriceCodes.add(code);
             }
-            SmallPullbackRun run = findSmallPullbackRun(bars);
-            if (run != null)
-            {
-                smallPullbackCodes.add(code);
-            }
         }
 
         overwriteGroup(consecutiveGroup,
@@ -214,10 +199,6 @@ public class StockTechnicalScreenServiceImpl implements IStockTechnicalScreenSer
         overwriteGroup(volumePriceGroup,
                 String.format("连续%d日量价齐升（收阳或收盘高于昨收，且成交量放大），每日收盘后更新", volumePriceDays),
                 new ArrayList<>(volumePriceCodes));
-        overwriteGroup(smallPullbackGroup,
-                String.format("至少%d日，上涨日或回调≤%.1f%%，回调次数按每4日1次控制，每日收盘后更新",
-                        smallPullbackMinDays, smallPullbackMaxDrop),
-                new ArrayList<>(smallPullbackCodes));
 
         // 当日首板/二板：直接复用上面的涨停记录，只保留 1 板/2 板
         if (limitUpRecords != null)
@@ -249,88 +230,9 @@ public class StockTechnicalScreenServiceImpl implements IStockTechnicalScreenSer
                 "当日首板/二板（剔除 ST、创业板、科创板），每日收盘后更新",
                 new ArrayList<>(firstSecondCodes));
 
-        log.info("技术选股分组完成：数据日={}，连续上涨 {} 只，量价齐升 {} 只，连续上涨带小幅回调 {} 只，首板二板 {} 只，剔除当日涨停 {} 只（候选 {} 只）",
+        log.info("技术选股分组完成：数据日={}，连续上涨 {} 只，量价齐升 {} 只，首板二板 {} 只，剔除当日涨停 {} 只（候选 {} 只）",
                 dataDate, consecutiveCodes.size(), volumePriceCodes.size(),
-                smallPullbackCodes.size(), firstSecondCodes.size(), todayLimitUpCodes.size(), codes.size());
-    }
-
-    /**
-     * 找出最近一段“连续上涨 + 小幅回调”的走势。
-     *
-     * 回调预算：每 4 个交易日最多 1 次；前 4 天最多 1 次，前 8 天最多 2 次，以此类推。
-     */
-    private SmallPullbackRun findSmallPullbackRun(List<StockKline> bars)
-    {
-        int n = bars.size();
-        if (n < smallPullbackMinDays + 1)
-        {
-            return null;
-        }
-        int start = n;
-        for (int i = n - 1; i >= 1; i--)
-        {
-            double chg = pctChange(bars.get(i), bars.get(i - 1));
-            if (chg > 0 || -chg <= smallPullbackMaxDrop)
-            {
-                start = i - 1;
-            }
-            else
-            {
-                break;
-            }
-        }
-        int maxLen = n - start;
-        if (maxLen < smallPullbackMinDays)
-        {
-            return null;
-        }
-
-        for (int len = maxLen; len >= smallPullbackMinDays; len--)
-        {
-            int from = n - len;
-            int pullbacks = 0;
-            int first4Pullbacks = 0;
-            for (int i = from + 1; i < n; i++)
-            {
-                double chg = pctChange(bars.get(i), bars.get(i - 1));
-                if (chg <= 0)
-                {
-                    pullbacks++;
-                    if (i - from <= 4)
-                    {
-                        first4Pullbacks++;
-                    }
-                }
-            }
-            if (pullbacks > len / 4)
-            {
-                continue;
-            }
-            if (len >= 4 && first4Pullbacks > 1)
-            {
-                continue;
-            }
-
-            SmallPullbackRun run = new SmallPullbackRun();
-            run.length = len;
-            return run;
-        }
-        return null;
-    }
-
-    private double pctChange(StockKline current, StockKline prev)
-    {
-        double prevClose = prev.getClosePrice().doubleValue();
-        if (prevClose <= 0)
-        {
-            return 0;
-        }
-        return (current.getClosePrice().doubleValue() / prevClose - 1) * 100;
-    }
-
-    private static class SmallPullbackRun
-    {
-        private int length;
+                firstSecondCodes.size(), todayLimitUpCodes.size(), codes.size());
     }
 
     /**

@@ -73,7 +73,7 @@ public class StockBacktestRunner implements ApplicationRunner
             try
             {
                 LocalDate dataDate = LocalDate.parse(date);
-                // 任务5：按历史截止日重算 4 个固定分组
+                // 任务5：按历史截止日重算 3 个固定分组
                 technicalScreenService.screen(dataDate);
                 // 任务6：基于该日分组生成次日推荐池
                 recommendPoolService.buildPool(dataDate);

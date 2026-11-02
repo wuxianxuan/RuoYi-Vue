@@ -207,20 +207,15 @@ stock:
     # 量价齐升：至少连续 M 个交易日“上涨且成交量高于前一日”
     volume-price-days: 3
     volume-price-group: 量价齐升
-    # 连续上涨带小幅回调：至少5日，单次回调≤2%，每4日最多1次回调
-    small-pullback-group: 连续上涨带小幅回调
-    small-pullback-min-days: 5
-    small-pullback-max-drop: 2.0
     # 首板二板：当日涨停记录中只保留 1 板/2 板
     first-second-group: 首板二板
   # 次日推荐池（任务6 盘后生成，任务7 次日盘中消费）
   recommend-pool:
     # 推荐池分组名前缀（实际名称为 前缀_目标交易日）
     group-name: 次日推荐池
-    # 3 个技术分组的入池上限，总数 50；优先量价/连涨
-    continuous-size: 20
-    volume-price-size: 20
-    small-pullback-size: 10
+    # 2 个技术分组的入池上限，总数 50
+    continuous-size: 25
+    volume-price-size: 25
     # 换手率门槛（按流通市值分档）
     min-turnover-rate: 3.0
     small-cap-turnover-rate: 5.0
@@ -309,11 +304,10 @@ stock:
     min-turnover-amount: 1.0
     # 理想涨幅(%)：评分时涨幅最优点，偏离越远得分越低
     ideal-gain: 2.5
-    # 任务7 最终推荐名额：4 个来源分别固定名额，总数 12
-    # 任务7 最终推荐名额：首板4 + 量价3 + 连涨3 + 小幅2 = 12
-    continuous-quota: 3
-    volume-price-quota: 3
-    small-pullback-quota: 2
+    # 任务7 最终推荐名额：首板4 + 量价4 + 连涨4，总数 12
+    # 任务7 最终推荐名额：首板4 + 量价4 + 连涨4 = 12
+    continuous-quota: 4
+    volume-price-quota: 4
     first-second-quota: 4
     # 并行抓取分时K线的线程数
     thread-pool-size: 16

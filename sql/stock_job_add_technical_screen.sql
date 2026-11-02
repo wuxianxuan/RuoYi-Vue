@@ -9,5 +9,5 @@ INSERT INTO `ry-vue`.sys_job (
 ) VALUES (
     5, '5.技术选股分组(16:40)', 'DEFAULT', 'stockTechnicalScreenTask.screen()', '0 40 16 ? * MON-FRI',
     '3', '1', '0', 'system', sysdate(),
-    '维护连续上涨(5日)、量价齐升(3日)、连续上涨带小幅回调(5日+每4日1次回调)、首板二板'
+    '维护连续上涨(5日)、量价齐升(3日)、首板二板'
 );
