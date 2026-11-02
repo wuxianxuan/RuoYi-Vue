@@ -273,6 +273,8 @@ stock:
     group-name: 尾盘推荐
     # 首板二板固定分组
     first-second-group: 首板二板
+    continuous-group: 连续上涨
+    volume-price-group: 量价齐升
     # 规则版本：写入实验记录表，调整参数时同步改这里，便于对比不同参数组合的实际表现
     rule-version: v2
     # 分时K线类型

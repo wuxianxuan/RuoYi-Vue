@@ -15,7 +15,6 @@ import com.ruoyi.system.mapper.StockTailRecommendRecordMapper;
 import com.ruoyi.system.mapper.StockTailRecommendRunMapper;
 import com.ruoyi.system.service.IMailNotifyService;
 import com.ruoyi.system.service.IStockGroupService;
-import com.ruoyi.system.service.IStockRecommendPoolService;
 import com.ruoyi.system.service.IStockTailRecommendService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -50,7 +49,7 @@ import java.util.stream.Collectors;
 /**
  * 尾盘推荐实现
  *
- * 每个交易日下午 14:45 运行（收盘前），从「首板二板」固定分组 + 任务6 推荐池（连涨/量价）取候选，
+ * 每个交易日下午 14:45 运行（收盘前），从任务5 的首板二板/连续上涨/量价齐升三个固定分组取候选，
  * 拉取当日分时（5分钟）K线，按「尾盘可买 + 不追高」口径筛选；首板二板另走回调承接规则。
  *
  * 一、先排风险（任一不满足直接淘汰）：
@@ -125,6 +124,12 @@ public class StockTailRecommendServiceImpl implements IStockTailRecommendService
     @Value("${stock.tail-recommend.first-second-group:首板二板}")
     private String firstSecondGroup;
 
+    @Value("${stock.tail-recommend.continuous-group:连续上涨}")
+    private String continuousGroup;
+
+    @Value("${stock.tail-recommend.volume-price-group:量价齐升}")
+    private String volumePriceGroup;
+
     /** 分时K线类型 */
     @Value("${stock.tail-recommend.minute-type:m5}")
     private String minuteType;
@@ -195,9 +200,6 @@ public class StockTailRecommendServiceImpl implements IStockTailRecommendService
     private int firstSecondQuota;
 
     @Autowired
-    private IStockRecommendPoolService stockRecommendPoolService;
-
-    @Autowired
     private LimitUpPullbackAnalyzer limitUpPullbackAnalyzer;
 
     /** 并行抓取分时K线的线程数 */
@@ -242,58 +244,22 @@ public class StockTailRecommendServiceImpl implements IStockTailRecommendService
             log.warn("基准日 [{}] 与执行日相隔 {} 天（长假或日K同步缺失），涨幅口径可能失真，请留意", prevDate, gapDays);
         }
 
-        // 1.1 读取推荐池（任务6 盘后生成）：优先今日，缺失时回退最近一个池并校验新鲜度
-        List<StockRecommendPool> poolRows = stockRecommendPoolService.selectByTargetDate(endDate);
-        if (poolRows == null || poolRows.isEmpty())
+        // 1.1 从任务5 的固定分组直接取候选：首板二板 + 连续上涨 + 量价齐升
+        List<StockRecommendPool> candidates = new ArrayList<>();
+        addGroupCandidates(candidates, firstSecondGroup, SOURCE_FIRST_SECOND);
+        addGroupCandidates(candidates, continuousGroup, SOURCE_CONTINUOUS_RISE);
+        addGroupCandidates(candidates, volumePriceGroup, SOURCE_VOLUME_PRICE);
+        if (candidates.isEmpty())
         {
-            LocalDate latest = stockRecommendPoolService.latestTargetDate(endDate);
-            if (latest == null)
-            {
-                String msg = "推荐池为空，请先执行 stockRecommendPoolTask 生成次日推荐池";
-                log.error(msg);
-                throw new IllegalStateException(msg);
-            }
-            long gap = ChronoUnit.DAYS.between(latest, endDate);
-            if (gap > 4)
-            {
-                String msg = String.format("最近推荐池生成于 %s，距执行日 %s 已 %d 天，池子过旧；请先执行 stockRecommendPoolTask",
-                        latest, endDate, gap);
-                log.error(msg);
-                throw new IllegalStateException(msg);
-            }
-            log.warn("今日推荐池为空，回退使用最近推荐池 {}（相隔 {} 天）", latest, gap);
-            poolRows = stockRecommendPoolService.selectByTargetDate(latest);
-        }
-
-        // 1.2 首板二板直接从任务5 固定分组补入；推荐池只提供连涨/量价两个来源
-        poolRows = new ArrayList<>(poolRows);
-        StockGroup firstSecond = findGroupByName(firstSecondGroup);
-        if (firstSecond != null)
-        {
-            List<Stock> firstSecondStocks = stockGroupService.selectStocksByGroupId(firstSecond.getId());
-            if (firstSecondStocks != null)
-            {
-                for (Stock stock : firstSecondStocks)
-                {
-                    if (stock.getStockCode() == null || stock.getStockCode().isEmpty())
-                    {
-                        continue;
-                    }
-                    StockRecommendPool row = new StockRecommendPool();
-                    row.setStockCode(stock.getStockCode());
-                    row.setStockName(stock.getStockName());
-                    row.setSource(SOURCE_FIRST_SECOND);
-                    row.setStatus("首板二板");
-                    row.setReason("任务5 首板二板分组");
-                    poolRows.add(row);
-                }
-            }
+            String msg = "首板二板/连续上涨/量价齐升分组均无候选，请先执行任务5";
+            log.error(msg);
+            throw new IllegalStateException(msg);
         }
 
         // 2. 候选按 (source, code) 去重，不做跨来源合并；最终入选时再按代码去重
-        List<StockRecommendPool> candidates = new ArrayList<>();
+        List<StockRecommendPool> uniqueCandidates = new ArrayList<>();
         Set<String> seenSourceCode = new HashSet<>();
-        for (StockRecommendPool row : poolRows)
+        for (StockRecommendPool row : candidates)
         {
             if (row.getStockCode() == null || row.getStockCode().isEmpty())
             {
@@ -302,12 +268,13 @@ public class StockTailRecommendServiceImpl implements IStockTailRecommendService
             String key = row.getSource() + "|" + row.getStockCode();
             if (seenSourceCode.add(key))
             {
-                candidates.add(row);
+                uniqueCandidates.add(row);
             }
         }
+        candidates = uniqueCandidates;
         if (candidates.isEmpty())
         {
-            log.warn("推荐池无有效候选，跳过");
+            log.warn("固定分组无有效候选，跳过");
             return;
         }
         List<String> codes = candidates.stream()
@@ -1059,6 +1026,35 @@ public class StockTailRecommendServiceImpl implements IStockTailRecommendService
     private Double toDouble(BigDecimal v)
     {
         return v == null ? null : v.doubleValue();
+    }
+
+    private void addGroupCandidates(List<StockRecommendPool> out, String groupName, String source)
+    {
+        StockGroup group = findGroupByName(groupName);
+        if (group == null)
+        {
+            log.warn("尾盘候选分组 [{}] 不存在，跳过", groupName);
+            return;
+        }
+        List<Stock> stocks = stockGroupService.selectStocksByGroupId(group.getId());
+        if (stocks == null)
+        {
+            return;
+        }
+        for (Stock stock : stocks)
+        {
+            if (stock.getStockCode() == null || stock.getStockCode().isEmpty())
+            {
+                continue;
+            }
+            StockRecommendPool row = new StockRecommendPool();
+            row.setStockCode(stock.getStockCode());
+            row.setStockName(stock.getStockName());
+            row.setSource(source);
+            row.setStatus(groupName);
+            row.setReason("任务5 " + groupName + "分组");
+            out.add(row);
+        }
     }
 
     private StockGroup findGroupByName(String name)
