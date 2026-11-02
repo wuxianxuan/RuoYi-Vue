@@ -245,23 +245,23 @@ stock:
     # 每日最多推荐数量（按承接评分取前N）
     top-n: 10
     # 回调幅度区间(%)：低于下限视为深跌不接，高于上限不算回调
-    min-pullback: -4.0
-    max-pullback: 1.5
+    min-pullback: -5.0
+    max-pullback: 2.5
     # 分时收盘位置下限(0~1)：不在日内最低附近
-    min-close-pos: 0.45
+    min-close-pos: 0.35
     # 现价相对分时均价线(VWAP)的偏离下限(%)：低于该值说明承接弱
-    min-vwap-dev: -0.5
+    min-vwap-dev: -0.8
     # 尾盘30分钟涨跌下限(%)：过滤尾盘跳水
-    min-tail-change: -0.5
+    min-tail-change: -1.0
     # 涨停日振幅上限(%)：振幅过大说明分歧大
-    max-limit-up-amplitude: 12.0
+    max-limit-up-amplitude: 15.0
     # 是否排除一字板（回测中一字板次日表现最差）
     exclude-one-line: true
     # 流通市值下限(亿元)：微盘不接
-    min-cap-yi: 30
+    min-cap-yi: 20
     # 换手率区间(%)
-    min-turnover-rate: 3.0
-    max-turnover-rate: 20.0
+    min-turnover-rate: 2.0
+    max-turnover-rate: 22.0
     # 尾盘30分钟对应的5分钟bar数量
     tail-bars: 6
     # 并行抓取线程数
@@ -276,37 +276,36 @@ stock:
     continuous-group: 连续上涨
     volume-price-group: 量价齐升
     # 规则版本：写入实验记录表，调整参数时同步改这里，便于对比不同参数组合的实际表现
-    rule-version: v2
+    rule-version: v3
     # 分时K线类型
     minute-type: m5
     # 未涨停阈值(%)：当日涨幅 >= 该值视为涨停，尾盘买不进
     max-gain: 9.5
     # 当日涨幅上限(%)：超过视为已经涨透，不再追高（防次日回调的核心参数）
-    max-close-gain: 7.0
-    # 当日涨幅下限(%)
-    min-gain: 0.5
+    max-close-gain: 8.0
+    # 当日涨幅下限(%)：允许平盘，不再强制上涨
+    min-gain: 0.0
     # 高开上限(%)：开盘涨幅超过该值视为跳空追高
-    max-open-gain: 3.0
+    max-open-gain: 4.0
     # 收盘位置下限(0~1)：收盘价相对当日[最低,最高]区间的比例
-    min-close-pos: 0.7
+    min-close-pos: 0.6
     # 尾盘30分钟涨跌下限(%)：负值表示允许小幅回落，过滤真正的尾盘跳水
-    min-tail-change: -0.5
+    min-tail-change: -1.0
     # 量比区间：下限=放量确认，上限=过度放量（分歧大，次日易回落）
     # 数据来源：腾讯分时接口同一次响应里的 qt 实时行情块（请求时刻的值），取不到才退回行情表
-    min-volume-ratio: 1.2
-    max-volume-ratio: 3.0
+    min-volume-ratio: 1.0
+    max-volume-ratio: 3.5
     # 换手率区间(%)：下限=流动性，上限=高位分歧/接盘
-    min-turnover-rate: 3.0
-    max-turnover-rate: 15.0
+    min-turnover-rate: 2.0
+    max-turnover-rate: 18.0
     # 近5日累计涨幅上限(%)：截至昨日，超过视为涨幅已透支
-    max-gain-5d: 15.0
+    max-gain-5d: 18.0
     # 相对MA5乖离上限(%)：现价偏离5日均线过远，回调概率大
-    max-bias-ma5: 5.0
+    max-bias-ma5: 7.0
     # 当日成交额下限(亿元)：由分时成交量估算，过滤流动性差的票
-    min-turnover-amount: 1.0
+    min-turnover-amount: 0.8
     # 理想涨幅(%)：评分时涨幅最优点，偏离越远得分越低
     ideal-gain: 2.5
-    # 任务7 最终推荐名额：首板4 + 量价4 + 连涨4，总数 12
     # 任务7 最终推荐名额：首板4 + 量价4 + 连涨4 = 12
     continuous-quota: 4
     volume-price-quota: 4
