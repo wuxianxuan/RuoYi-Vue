@@ -139,64 +139,82 @@ public class StockTailRecommendServiceImpl implements IStockTailRecommendService
     private double maxGain;
 
     /** 当日涨幅上限(%)：超过视为已经涨透，不再追高 */
-    @Value("${stock.tail-recommend.max-close-gain:7.0}")
+    @Value("${stock.tail-recommend.max-close-gain:8.0}")
     private double maxCloseGain;
 
     /** 当日涨幅下限(%)：至少小幅上涨 */
-    @Value("${stock.tail-recommend.min-gain:0.5}")
+    @Value("${stock.tail-recommend.min-gain:0.0}")
     private double minGain;
 
     /** 高开上限(%)：开盘涨幅超过该值视为跳空追高 */
-    @Value("${stock.tail-recommend.max-open-gain:3.0}")
+    @Value("${stock.tail-recommend.max-open-gain:4.0}")
     private double maxOpenGain;
 
     /** 收盘位置下限(0~1)：收盘价相对当日[最低,最高]区间的比例 */
-    @Value("${stock.tail-recommend.min-close-pos:0.7}")
+    @Value("${stock.tail-recommend.min-close-pos:0.6}")
     private double minClosePos;
 
     /** 尾盘30分钟涨跌下限(%)：负值允许小幅回落，过滤真正的尾盘跳水 */
-    @Value("${stock.tail-recommend.min-tail-change:-0.5}")
+    @Value("${stock.tail-recommend.min-tail-change:-1.0}")
     private double minTailChange;
 
     /** 量比下限：放量确认 */
-    @Value("${stock.tail-recommend.min-volume-ratio:1.2}")
+    @Value("${stock.tail-recommend.min-volume-ratio:1.0}")
     private double minVolumeRatio;
 
     /** 量比上限：过度放量说明分歧大，次日容易回落 */
-    @Value("${stock.tail-recommend.max-volume-ratio:3.0}")
+    @Value("${stock.tail-recommend.max-volume-ratio:3.5}")
     private double maxVolumeRatio;
 
     /** 换手率下限(%)：低于该值流动性不足 */
-    @Value("${stock.tail-recommend.min-turnover-rate:3.0}")
+    @Value("${stock.tail-recommend.min-turnover-rate:2.0}")
     private double minTurnoverRate;
 
     /** 换手率上限(%)：高于该值多为高位分歧/接盘 */
-    @Value("${stock.tail-recommend.max-turnover-rate:15.0}")
+    @Value("${stock.tail-recommend.max-turnover-rate:18.0}")
     private double maxTurnoverRate;
 
     /** 近5日累计涨幅上限(%)：截至昨日的区间涨幅，超过视为已透支 */
-    @Value("${stock.tail-recommend.max-gain-5d:15.0}")
+    @Value("${stock.tail-recommend.max-gain-5d:18.0}")
     private double maxGain5d;
 
     /** 相对MA5乖离上限(%)：现价偏离5日均线过远，回调概率大 */
-    @Value("${stock.tail-recommend.max-bias-ma5:5.0}")
+    @Value("${stock.tail-recommend.max-bias-ma5:7.0}")
     private double maxBiasMa5;
 
     /** 当日成交额下限(亿元)：低于该值不推（流动性差、易被砸） */
-    @Value("${stock.tail-recommend.min-turnover-amount:1.0}")
+    @Value("${stock.tail-recommend.min-turnover-amount:0.8}")
     private double minTurnoverAmount;
 
     /** 理想涨幅(%)：评分时涨幅最优点，偏离越远得分越低 */
     @Value("${stock.tail-recommend.ideal-gain:2.5}")
     private double idealGain;
 
-    @Value("${stock.tail-recommend.continuous-quota:4}")
+    /** 连续上涨专用：允许当日回调的下限/上限 */
+    @Value("${stock.tail-recommend.continuous-min-gain:-3.0}")
+    private double continuousMinGain;
+
+    @Value("${stock.tail-recommend.continuous-max-gain:0.5}")
+    private double continuousMaxGain;
+
+    /** 连续上涨专用：只低吸收盘位置较低的票 */
+    @Value("${stock.tail-recommend.continuous-max-close-pos:0.45}")
+    private double continuousMaxClosePos;
+
+    /** 连续上涨专用：尾盘不追强，且避免尾盘跳水 */
+    @Value("${stock.tail-recommend.continuous-max-tail-change:0.0}")
+    private double continuousMaxTailChange;
+
+    @Value("${stock.tail-recommend.continuous-min-tail-change:-3.0}")
+    private double continuousMinTailChange;
+
+    @Value("${stock.tail-recommend.continuous-quota:8}")
     private int continuousQuota;
 
-    @Value("${stock.tail-recommend.volume-price-quota:4}")
+    @Value("${stock.tail-recommend.volume-price-quota:2}")
     private int volumePriceQuota;
 
-    @Value("${stock.tail-recommend.first-second-quota:4}")
+    @Value("${stock.tail-recommend.first-second-quota:2}")
     private int firstSecondQuota;
 
     @Autowired
@@ -215,11 +233,12 @@ public class StockTailRecommendServiceImpl implements IStockTailRecommendService
     {
         LocalDate endDate = parseDate(date);
         log.info("========== 尾盘推荐开始 ==========");
-        log.info("参数：endDate={} minuteType={} 涨幅=[{},{}%) 高开<={} 收盘位>={} 尾盘>={} 量比=[{},{}] 换手=[{},{}]% 5日涨幅<={}% 乖离<={}% 成交额>={}亿 名额=连涨{}+量价{}+首板{}（总12）",
+        log.info("参数：endDate={} minuteType={} 强度涨幅=[{},{}%) 高开<={} 收盘位>={} 尾盘>={} 量比=[{},{}] 换手=[{},{}]% 5日涨幅<={}% 乖离<={}% 成交额>={}亿 连涨回调=[{},{}%) 收盘位<={} 尾盘=[{},{}]% 名额=连涨{}+量价{}+首板{}（总12）",
                 endDate, minuteType, minGain, maxCloseGain, maxOpenGain, minClosePos, minTailChange,
                 minVolumeRatio, maxVolumeRatio, minTurnoverRate, maxTurnoverRate,
-                maxGain5d, maxBiasMa5, minTurnoverAmount, continuousQuota, volumePriceQuota,
-                firstSecondQuota);
+                maxGain5d, maxBiasMa5, minTurnoverAmount, continuousMinGain, continuousMaxGain,
+                continuousMaxClosePos, continuousMinTailChange, continuousMaxTailChange,
+                continuousQuota, volumePriceQuota, firstSecondQuota);
 
         // 0. 幂等：当日分组已存在则整轮跳过，避免重复抓取行情、重复发邮件
         String dailyGroupName = groupName + "_" + endDate;
@@ -422,7 +441,7 @@ public class StockTailRecommendServiceImpl implements IStockTailRecommendService
         }
 
         Result r = analyze(code, endDate, prevCloseMap.get(code), quoteMap.get(code),
-                dailyStatMap.get(code), rejects);
+                dailyStatMap.get(code), rejects, candidate.getSource());
         if (r != null)
         {
             r.source = candidate.getSource();
@@ -679,7 +698,7 @@ public class StockTailRecommendServiceImpl implements IStockTailRecommendService
      * 单只股票分析：抓当日分时K线，先排风险再判强度，命中返回 Result，否则计入过滤分布并返回 null
      */
     private Result analyze(String code, LocalDate endDate, Double prevClose, StockDailyQuote quote,
-                           DailyStat dailyStat, Map<String, AtomicInteger> rejects)
+                           DailyStat dailyStat, Map<String, AtomicInteger> rejects, String source)
     {
         try
         {
@@ -764,8 +783,10 @@ public class StockTailRecommendServiceImpl implements IStockTailRecommendService
             r.gain5d = gain5d;
             r.biasMa5 = biasMa5;
             r.amount = amount;
-            r.score = score(closePos, closePct, tailChange, biasMa5 == null ? maxBiasMa5 : biasMa5);
-            r.rejectReason = firstRejectReason(r, rejects);
+            r.score = SOURCE_CONTINUOUS_RISE.equals(source)
+                    ? pullbackScore(closePos, closePct, tailChange)
+                    : score(closePos, closePct, tailChange, biasMa5 == null ? maxBiasMa5 : biasMa5);
+            r.rejectReason = firstRejectReason(r, rejects, source);
             return r;
         }
         catch (Exception e)
@@ -788,6 +809,16 @@ public class StockTailRecommendServiceImpl implements IStockTailRecommendService
         return 0.40 * closePos + 0.25 * tailScore + 0.20 * biasScore + 0.15 * gainScore;
     }
 
+    /** 连续上涨回调低吸评分：收盘位置越低、尾盘越弱、涨幅越接近 -1% 得分越高 */
+    private double pullbackScore(double closePos, double closePct, double tailChange)
+    {
+        double posScore = clamp01(1 - closePos / Math.max(0.01, continuousMaxClosePos));
+        double tailScore = clamp01((continuousMaxTailChange - tailChange)
+                / Math.max(0.1, continuousMaxTailChange - continuousMinTailChange));
+        double gainScore = clamp01(1 - Math.abs(closePct + 1.0) / 3.0);
+        return 0.50 * posScore + 0.30 * tailScore + 0.20 * gainScore;
+    }
+
     private double clamp01(double v)
     {
         return Math.max(0, Math.min(1, v));
@@ -803,8 +834,77 @@ public class StockTailRecommendServiceImpl implements IStockTailRecommendService
      * 按顺序判定全部过滤条件，返回第一条不满足的原因（null = 全部通过），并累加漏斗计数。
      * 注意：指标在淘汰时也保留在 Result 上，用于事后对比"推荐组 vs 被挡组"的次日表现。
      */
-    private String firstRejectReason(Result r, Map<String, AtomicInteger> rejects)
+    /**
+     * 连续上涨单独走“回调低吸”：允许当日小幅下跌，要求收盘位置低、尾盘不强。
+     */
+    private String continuousRejectReason(Result r, Map<String, AtomicInteger> rejects)
     {
+        String reason = null;
+        if (r.closePct >= maxGain)
+        {
+            reason = "涨停买不进";
+        }
+        else if (r.closePct > continuousMaxGain)
+        {
+            reason = "涨幅过高";
+        }
+        else if (r.closePct < continuousMinGain)
+        {
+            reason = "涨幅不足";
+        }
+        else if (r.openPct > maxOpenGain)
+        {
+            reason = "高开追高";
+        }
+        else if (r.amount < minTurnoverAmount * YI)
+        {
+            reason = "成交额不足";
+        }
+        else if (r.turnoverRate != null && r.turnoverRate < minTurnoverRate)
+        {
+            reason = "换手不足";
+        }
+        else if (r.turnoverRate != null && maxTurnoverRate > 0 && r.turnoverRate > maxTurnoverRate)
+        {
+            reason = "换手过高";
+        }
+        else if (r.gain5d == null || r.biasMa5 == null)
+        {
+            reason = "历史不足";
+        }
+        else if (r.gain5d > maxGain5d)
+        {
+            reason = "近5日已涨透";
+        }
+        else if (r.biasMa5 > maxBiasMa5)
+        {
+            reason = "偏离5日线过远";
+        }
+        else if (r.closePos > continuousMaxClosePos)
+        {
+            reason = "收盘位过高";
+        }
+        else if (r.tailChange > continuousMaxTailChange)
+        {
+            reason = "尾盘偏强";
+        }
+        else if (r.tailChange < continuousMinTailChange)
+        {
+            reason = "尾盘跳水";
+        }
+        if (reason != null)
+        {
+            rejects.computeIfAbsent(reason, k -> new AtomicInteger()).incrementAndGet();
+        }
+        return reason;
+    }
+
+    private String firstRejectReason(Result r, Map<String, AtomicInteger> rejects, String source)
+    {
+        if (SOURCE_CONTINUOUS_RISE.equals(source))
+        {
+            return continuousRejectReason(r, rejects);
+        }
         String reason = null;
         if (r.closePct >= maxGain)
         {
@@ -893,10 +993,11 @@ public class StockTailRecommendServiceImpl implements IStockTailRecommendService
         group.setStockCodes(codes);
         group.setCreateBy("system");
         group.setRemark(String.format(
-                "基准日%s；连涨%d+量价%d+首板%d（总12）；尾盘强度：涨幅%.1f~%.1f%%+高开≤%.1f%%+成交额≥%.1f亿+5日涨幅≤%.0f%%+乖离≤%.0f%%；首板二板：回调承接；命中%d",
-                prevDate, continuousPicked, volumePricePicked,
-                firstSecondPicked, minGain, maxCloseGain, maxOpenGain,
-                minTurnoverAmount, maxGain5d, maxBiasMa5, hitCount));
+                "基准日%s；连涨%d+量价%d+首板%d（总12）；连涨回调：涨幅%.1f~%.1f%%+收盘位≤%.2f+尾盘%.1f~%.1f%%；量价强度：涨幅%.1f~%.1f%%+高开≤%.1f%%+成交额≥%.1f亿+5日涨幅≤%.0f%%+乖离≤%.0f%%；首板二板：回调承接；命中%d",
+                prevDate, continuousPicked, volumePricePicked, firstSecondPicked,
+                continuousMinGain, continuousMaxGain, continuousMaxClosePos,
+                continuousMinTailChange, continuousMaxTailChange,
+                minGain, maxCloseGain, maxOpenGain, minTurnoverAmount, maxGain5d, maxBiasMa5, hitCount));
         stockGroupService.insertGroup(group);
 
         log.info("生成尾盘推荐分组 [{}]，推荐 {} 只（连涨 {} / 量价 {} / 首板 {}，命中 {} 只）",

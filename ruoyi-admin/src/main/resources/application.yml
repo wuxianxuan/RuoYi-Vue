@@ -276,7 +276,7 @@ stock:
     continuous-group: 连续上涨
     volume-price-group: 量价齐升
     # 规则版本：写入实验记录表，调整参数时同步改这里，便于对比不同参数组合的实际表现
-    rule-version: v3
+    rule-version: v4
     # 分时K线类型
     minute-type: m5
     # 未涨停阈值(%)：当日涨幅 >= 该值视为涨停，尾盘买不进
@@ -306,10 +306,16 @@ stock:
     min-turnover-amount: 0.8
     # 理想涨幅(%)：评分时涨幅最优点，偏离越远得分越低
     ideal-gain: 2.5
-    # 任务7 最终推荐名额：首板4 + 量价4 + 连涨4 = 12
-    continuous-quota: 4
-    volume-price-quota: 4
-    first-second-quota: 4
+    # 任务7 最终推荐名额：连涨8 + 量价2 + 首板2 = 12
+    continuous-quota: 8
+    volume-price-quota: 2
+    first-second-quota: 2
+    # 连续上涨单独走回调低吸：允许 -3%~+0.5%，收盘位置≤0.45，尾盘 -3%~0
+    continuous-min-gain: -3.0
+    continuous-max-gain: 0.5
+    continuous-max-close-pos: 0.45
+    continuous-max-tail-change: 0.0
+    continuous-min-tail-change: -3.0
     # 并行抓取分时K线的线程数
     thread-pool-size: 16
     # 尾盘30分钟对应的5分钟bar数量
