@@ -93,7 +93,7 @@ public class StockController extends BaseController
     }
 
     /**
-     * 受限编辑：只允许修改备注和所属分组
+     * 受限编辑：只允许修改所属分组
      */
     @Log(title = "股票基础", businessType = BusinessType.UPDATE)
     @PutMapping("/profile")
@@ -103,8 +103,7 @@ public class StockController extends BaseController
         {
             return AjaxResult.error("股票ID不能为空");
         }
-        return toAjax(stockService.updateStockProfile(body.getId(), body.getRemark(),
-                body.getGroupIds(), getUsername()));
+        return toAjax(stockService.updateStockProfile(body.getId(), body.getGroupIds()));
     }
 
     /**

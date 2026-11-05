@@ -13,4 +13,8 @@ public interface StockLimitUpRecordMapper {
 
     /** 查询指定交易日的涨停记录 */
     List<StockLimitUpRecord> selectByTradeDate(@Param("tradeDate") String tradeDate);
+
+    /** 查询日期区间内的涨停记录（含首尾），用于观察池历史重放 */
+    List<StockLimitUpRecord> selectByTradeDateRange(@Param("startDate") String startDate,
+                                                    @Param("endDate") String endDate);
 }

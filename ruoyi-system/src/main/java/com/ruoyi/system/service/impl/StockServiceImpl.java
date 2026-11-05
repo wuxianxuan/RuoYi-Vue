@@ -93,24 +93,23 @@ public class StockServiceImpl implements IStockService
     }
 
     /**
-     * 基础页受限编辑：只更新备注和所属分组
+     * 基础页受限编辑：只更新所属分组
      */
     @Override
     @Transactional
-    public int updateStockProfile(Long id, String remark, Long[] groupIds, String updateBy)
+    public int updateStockProfile(Long id, Long[] groupIds)
     {
         Stock stock = stockMapper.selectStockById(id);
         if (stock == null)
         {
             throw new ServiceException("股票不存在");
         }
-        int rows = stockMapper.updateStockRemark(id, remark, updateBy);
         stockMapper.deleteStockGroupsByStockCode(stock.getStockCode());
         if (groupIds != null && groupIds.length > 0)
         {
             stockMapper.insertStockGroups(stock.getStockCode(), groupIds);
         }
-        return rows;
+        return 1;
     }
 
     @Override

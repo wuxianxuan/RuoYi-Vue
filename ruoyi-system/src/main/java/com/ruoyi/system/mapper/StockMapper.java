@@ -30,11 +30,6 @@ public interface StockMapper
      */
     public List<Stock> selectStockList(Stock stock);
 
-    /**
-     * 只更新备注（基础页受限编辑）
-     */
-    int updateStockRemark(@Param("id") Long id, @Param("remark") String remark, @Param("updateBy") String updateBy);
-
     void batchInsertListIgnoreSame(List<Stock> insertList);
 
     /**

@@ -65,4 +65,10 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         select * from stock_limit_up_record where trade_date = #{tradeDate}
     </select>
 
+    <select id="selectByTradeDateRange" resultMap="StockLimitUpRecordResult">
+        select * from stock_limit_up_record
+        where trade_date between #{startDate} and #{endDate}
+        order by trade_date asc
+    </select>
+
 </mapper>

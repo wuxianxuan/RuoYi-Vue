@@ -11,7 +11,7 @@ import java.time.LocalDate;
 /**
  * 次日推荐池生成任务（任务6）
  *
- * 数据日收盘后运行：从任务5 的 2 个技术分组取候选，写入 stock_recommend_pool；
+ * 数据日收盘后运行：从任务5 的连续上涨分组取候选，写入 stock_recommend_pool（上限 50）；
  * 解禁只写日期/告警，不做硬过滤。任务7 次日 14:45 读取该池做盘中过滤。
  *
  * 建议 cron: 0 0 17 ? * MON-FRI

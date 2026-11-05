@@ -1,8 +1,10 @@
 package com.ruoyi.system.service;
 
 import com.ruoyi.system.domain.stock.StockGroup;
+import com.ruoyi.system.domain.stock.StockGroupMember;
 
 import java.util.List;
+import java.util.Map;
 
 public interface IStockGroupService {
     public StockGroup selectGroupById(Long id);
@@ -25,7 +27,17 @@ public interface IStockGroupService {
      */
     public int insertGroupStocksIgnore(Long groupId, String[] stockCodes);
 
+    /**
+     * 全量替换分组的规则成员（is_manual=0），保留手工成员；观察池每日重算用。
+     */
+    public int replaceRuleGroupStocksWithTime(Long groupId, List<StockGroupMember> members);
+
     public int deleteGroupStocks(Long groupId, String[] stockCodes);
+
+    /**
+     * 从 TXT/SEL 解析出的股票代码导入分组：自动去重、跳过不存在/已存在，返回统计。
+     */
+    public Map<String, Object> importGroupStocks(Long groupId, String[] stockCodes);
 
     public List<com.ruoyi.system.domain.stock.Stock> selectStocksNotInGroup(Long groupId, com.ruoyi.system.domain.stock.Stock stock);
 }

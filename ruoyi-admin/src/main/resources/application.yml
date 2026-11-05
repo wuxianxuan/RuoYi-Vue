@@ -201,21 +201,27 @@ stock:
     exclude-st: true
     # 排除的代码前缀：创业板、科创板
     exclude-code-prefixes: 300,301,688,689
-    # 连续上涨：至少连续 N 个交易日“收阳或收盘高于昨收”
+    # 连续上涨：至少连续 N 个交易日“收阳或收盘高于昨收”，每日全量覆盖
     consecutive-days: 5
     consecutive-group: 连续上涨
-    # 量价齐升：至少连续 M 个交易日“上涨且成交量高于前一日”
-    volume-price-days: 3
-    volume-price-group: 量价齐升
+    # 观察池：连续上涨入池；ATR20 回撤 > 2 或 20 个交易日不创新高出池
+    observation-group: 观察池
+    # 重放回看日历天数（需覆盖 ATR20 预热与波段历史）
+    observation-lookback-days: 120
+    # ATR 周期
+    observation-atr-period: 20
+    # 回撤出池阈值（ATR 倍数）
+    observation-delete-atr: 2.0
+    # 时间止损：连续多少个交易日不创新高移出（<=0 关闭）
+    observation-max-days-without-high: 20
     # 首板二板：当日涨停记录中只保留 1 板/2 板
     first-second-group: 首板二板
   # 次日推荐池（任务6 盘后生成，任务7 次日盘中消费）
   recommend-pool:
     # 推荐池分组名前缀（实际名称为 前缀_目标交易日）
     group-name: 次日推荐池
-    # 2 个技术分组的入池上限，总数 50
-    continuous-size: 25
-    volume-price-size: 25
+    # 连续上涨分组入池上限，总数 50
+    continuous-size: 50
     # 换手率门槛（按流通市值分档）
     min-turnover-rate: 3.0
     small-cap-turnover-rate: 5.0
@@ -274,27 +280,14 @@ stock:
     # 首板二板固定分组
     first-second-group: 首板二板
     continuous-group: 连续上涨
-    volume-price-group: 量价齐升
     # 规则版本：写入实验记录表，调整参数时同步改这里，便于对比不同参数组合的实际表现
-    rule-version: v4
+    rule-version: v5
     # 分时K线类型
     minute-type: m5
     # 未涨停阈值(%)：当日涨幅 >= 该值视为涨停，尾盘买不进
     max-gain: 9.5
-    # 当日涨幅上限(%)：超过视为已经涨透，不再追高（防次日回调的核心参数）
-    max-close-gain: 8.0
-    # 当日涨幅下限(%)：允许平盘，不再强制上涨
-    min-gain: 0.0
     # 高开上限(%)：开盘涨幅超过该值视为跳空追高
     max-open-gain: 4.0
-    # 收盘位置下限(0~1)：收盘价相对当日[最低,最高]区间的比例
-    min-close-pos: 0.6
-    # 尾盘30分钟涨跌下限(%)：负值表示允许小幅回落，过滤真正的尾盘跳水
-    min-tail-change: -1.0
-    # 量比区间：下限=放量确认，上限=过度放量（分歧大，次日易回落）
-    # 数据来源：腾讯分时接口同一次响应里的 qt 实时行情块（请求时刻的值），取不到才退回行情表
-    min-volume-ratio: 1.0
-    max-volume-ratio: 3.5
     # 换手率区间(%)：下限=流动性，上限=高位分歧/接盘
     min-turnover-rate: 2.0
     max-turnover-rate: 18.0
@@ -304,11 +297,8 @@ stock:
     max-bias-ma5: 7.0
     # 当日成交额下限(亿元)：由分时成交量估算，过滤流动性差的票
     min-turnover-amount: 0.8
-    # 理想涨幅(%)：评分时涨幅最优点，偏离越远得分越低
-    ideal-gain: 2.5
-    # 任务7 最终推荐名额：连涨8 + 量价2 + 首板2 = 12
-    continuous-quota: 8
-    volume-price-quota: 2
+    # 任务7 最终推荐名额：连涨10 + 首板2 = 12
+    continuous-quota: 10
     first-second-quota: 2
     # 连续上涨单独走回调低吸：允许 -3%~+0.5%，收盘位置≤0.45，尾盘 -3%~0
     continuous-min-gain: -3.0

@@ -1,6 +1,7 @@
 package com.ruoyi.system.mapper;
 
 import com.ruoyi.system.domain.stock.StockGroup;
+import com.ruoyi.system.domain.stock.StockGroupMember;
 import org.apache.ibatis.annotations.Param;
 
 import java.util.List;
@@ -21,6 +22,22 @@ public interface StockGroupMapper {
     public int insertGroupStocks(@Param("groupId") Long groupId, @Param("stockCodes") String[] stockCodes);
 
     public int insertGroupStocksIgnore(@Param("groupId") Long groupId, @Param("stockCodes") String[] stockCodes);
+
+    /**
+     * 批量插入成员并指定各自的入池时间（观察池用）
+     */
+    public int insertGroupStocksWithTime(@Param("groupId") Long groupId,
+                                         @Param("items") List<StockGroupMember> items);
+
+    /**
+     * 查询分组现有成员的入池时间，用于全量重建时保留原时间
+     */
+    public List<StockGroupMember> selectMemberTimesByGroupId(@Param("groupId") Long groupId);
+
+    /**
+     * 只删除规则写入的成员（is_manual=0），保留手工成员
+     */
+    public int deleteRuleGroupStocksByGroupId(@Param("groupId") Long groupId);
 
     public int deleteGroupStocks(@Param("groupId") Long groupId, @Param("stockCodes") String[] stockCodes);
 

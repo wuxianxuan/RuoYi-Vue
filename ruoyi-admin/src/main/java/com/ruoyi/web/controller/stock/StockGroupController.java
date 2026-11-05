@@ -1,9 +1,12 @@
 package com.ruoyi.web.controller.stock;
 
+import java.io.IOException;
 import java.util.List;
+import java.util.Map;
 
 import com.ruoyi.system.domain.stock.Stock;
 import com.ruoyi.system.domain.stock.StockGroup;
+import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.validation.annotation.Validated;
@@ -76,6 +79,49 @@ public class StockGroupController extends BaseController
     {
         List<StockGroup> list = stockGroupService.selectGroupList(new StockGroup());
         return success(list);
+    }
+
+    /**
+     * 导出分组股票代码（TXT，一行一个代码）
+     */
+    @Log(title = "股票分组", businessType = BusinessType.EXPORT)
+    @PostMapping("/{id}/stocks/exportTxt")
+    public void exportStocksTxt(@PathVariable Long id, HttpServletResponse response) throws IOException
+    {
+        StockGroup group = stockGroupService.selectGroupById(id);
+        if (group == null)
+        {
+            response.sendError(HttpServletResponse.SC_NOT_FOUND, "分组不存在");
+            return;
+        }
+        List<Stock> list = stockGroupService.selectStocksByGroupId(id);
+        StringBuilder sb = new StringBuilder();
+        if (list != null)
+        {
+            for (Stock stock : list)
+            {
+                if (stock.getStockCode() != null && !stock.getStockCode().isEmpty())
+                {
+                    sb.append(stock.getStockCode()).append('\n');
+                }
+            }
+        }
+        response.setContentType("text/plain;charset=utf-8");
+        response.setHeader("Content-Disposition", "attachment; filename=group_stocks.txt");
+        response.getWriter().write(sb.toString());
+    }
+
+    /**
+     * 从 TXT/SEL 解析出的股票代码导入分组（自动去重、跳过不存在/已存在）
+     */
+    @Log(title = "股票分组", businessType = BusinessType.IMPORT)
+    @PostMapping("/{id}/stocks/import")
+    public AjaxResult importStocks(@PathVariable Long id, @RequestBody String[] stockCodes)
+    {
+        Map<String, Object> result = stockGroupService.importGroupStocks(id, stockCodes);
+        AjaxResult ajax = AjaxResult.success(String.valueOf(result.get("message")));
+        ajax.put("result", result);
+        return ajax;
     }
 
     /**

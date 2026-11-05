@@ -44,6 +44,9 @@ public class Stock extends BaseEntity
     @Excel(name = "推荐来源", sort = 7)
     private String recommendSource;
 
+    /** 加入分组时间（非持久化，分组股票列表联表 stock_group_stock.create_time 填充） */
+    private Date groupCreateTime;
+
     /** 现价 */
     @Excel(name = "现价", sort = 11)
     private BigDecimal currentPrice;
@@ -255,6 +258,16 @@ public class Stock extends BaseEntity
     public void setRecommendSource(String recommendSource)
     {
         this.recommendSource = recommendSource;
+    }
+
+    public Date getGroupCreateTime()
+    {
+        return groupCreateTime;
+    }
+
+    public void setGroupCreateTime(Date groupCreateTime)
+    {
+        this.groupCreateTime = groupCreateTime;
     }
 
     public Long[] getGroupIds()

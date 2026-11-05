@@ -9,7 +9,7 @@ IdeaProjects/
 ├── RuoYi-Vue/          ← 后端 (Spring Boot + MyBatis)
 │   ├── ruoyi-admin/    # Controller 层
 │   │   └── src/main/java/com/ruoyi/web/controller/stock/
-│   │       ├── StockController.java          # 股票基础（只读 + 备注/分组受限编辑）
+│   │       ├── StockController.java          # 股票基础（只读 + 分组受限编辑）
 │   │       ├── StockGroupController.java     # 股票分组管理
 │   │       └── StockKlineController.java     # K线查询（仅供基础页悬浮窗）
 │   ├── ruoyi-system/   # Service + Mapper + Domain
@@ -25,7 +25,7 @@ IdeaProjects/
 │   │       ├── StockLimitUpCollectTask.java  # 2 财联社涨停采集
 │   │       ├── StockListSyncTask.java        # 3 股票列表/新股同步
 │   │       ├── StockLockupSyncTask.java      # 4 解禁日程同步
-│   │       ├── StockTechnicalScreenTask.java # 5 技术选股分组（连续上涨/量价齐升/首板二板）
+│   │       ├── StockTechnicalScreenTask.java # 5 技术选股分组（连续上涨/观察池/首板二板）
 │   │       ├── StockRecommendPoolTask.java   # 6 次日推荐池
 │   │       ├── StockTailRecommendTask.java   # 7 尾盘推荐
 │   │       ├── StockTailRecommendEvalTask.java # 8 次日表现回填
@@ -63,25 +63,25 @@ IdeaProjects/
 16:00  2  财联社涨停采集
 16:05  3  股票列表/新股同步（每周五）
 16:20  4  东财解禁同步
-16:40  5  技术选股分组（连续上涨5 + 量价齐升3 + 首板二板）
-17:00  6  次日推荐池（量价25 + 连涨25，总数≤50）
+16:40  5  技术选股分组（连续上涨5 + 观察池重算 + 首板二板）
+17:00  6  次日推荐池（连涨，总数≤50）
 17:10  8  尾盘推荐次日表现回填
 17:20  9  数据完整性校验
 18:00  10 历史日期分组清理（每周五）
-14:45  7  尾盘推荐（首板2 + 量价2 + 连涨8，总数12）
+14:45  7  尾盘推荐（首板2 + 连涨10，总数12）
 ```
 
 ## 关键设计规则
 
 ### 1. 股票记录由同步任务维护
 - 基础页不再提供新增/删除，`stock` 表由行情同步（腾讯）和「股票列表/新股同步」任务维护。
-- 页面只允许通过 `PUT /stock/base/profile` 修改 **备注** 和 **所属分组**。
-- `StockServiceImpl.updateStockProfile` 在事务内更新 `remark` 并重建 `stock_group_stock`。
+- 页面只允许通过 `PUT /stock/base/profile` 修改 **所属分组**。
+- `StockServiceImpl.updateStockProfile` 在事务内重建 `stock_group_stock`。
 
 ### 2. 股票基础页
 - 筛选：代码、名称、市场、所属分组、现价、涨跌幅、换手、量比、成交额。
-- 列：代码、名称、市场、来源、所属分组、现价、涨跌幅、年初至今、换手、量比、振幅、成交额、流通市值、市盈率、涨停（合并列）、备注、操作。
-- 默认按来源排序：**量价 → 连涨 → 其他**；来源只表示任务6 推荐池来源。
+- 列：代码、名称、市场、来源、所属分组、现价、涨跌幅、年初至今、换手、量比、振幅、成交额、流通市值、市盈率、涨停（合并列）、操作。
+- 默认按来源排序：**连涨 → 其他**；来源只表示任务6 推荐池来源。
 - 「涨停」列合并展示最新涨停日期 + 历史最高连板数，tooltip 显示最高连板日期。
 - 行操作只剩「走势」「修改」；「走势」打开 `StockKlineDialog` 展示近 3 个月日K + MA5/10/20 + 成交量。
 
@@ -89,19 +89,19 @@ IdeaProjects/
 - 新增/修改只保留分组名称、备注，不再有排序字段。
 - 列表按 `update_time desc, id desc` 排序；分组加/删股票时通过 `touchGroup` 刷新更新时间。
 - 工具栏只保留新增/删除，行内操作保留修改/删除/新增股票/股票列表。
-- 股票列表弹窗展示推荐池来源（量价/连涨），「走势」同样打开日K悬浮窗。
-- 固定技术分组：`连续上涨`（5 日）、`量价齐升`（3 日）、`首板二板`（当日涨停记录只留 1 板/2 板），由任务 5 每日 16:40 全量覆盖。
-- 当日涨停股不进入连涨/量价两个分组，避免和首板二板重叠。
+- 股票列表弹窗展示推荐池来源（连涨）；观察池展示「入池时间」并按入池时间倒序；支持导出 TXT、导入 TXT/SEL（一行/一条代码）。
+- 固定技术分组：`连续上涨`（5 日，每日全量覆盖）、`观察池`（连涨入池；ATR20 回撤>2 或 20 个交易日不创新高出池，每日全量重算，无冷却；手工加入的成员保留）、`首板二板`（当日涨停记录只留 1 板/2 板），由任务 5 每日 16:40 维护。
+- 当日涨停股不进入连涨分组，观察池入池同样跳过当日涨停股。
 
 ### 4. 推荐池（任务6 → 任务7）
-- `stock_recommend_pool` 按 `(target_date, stock_code, source)` 唯一，任务6 的 2 个来源：`VOLUME_PRICE` / `CONTINUOUS_RISE`。
-- 任务6 每个来源最多入池：量价 25、连涨 25，总数上限 50。
-- 2 个来源分别读任务5 的量价齐升、连续上涨分组；当日涨停股不进入这两个分组。
+- `stock_recommend_pool` 按 `(target_date, stock_code, source)` 唯一，任务6 只有 1 个来源：`CONTINUOUS_RISE`。
+- 任务6 该来源最多入池 50 只，总数上限 50。
+- 任务6 只读任务5 的连续上涨分组；当日涨停股本来就不在该分组。
 - 解禁不做硬过滤：未来 30 天内最近一笔解禁，任何比例都在 `reason` 备注日期；0~15 天额外写 `extra.unlockAlert=true` 并告警，但仍保留在池中、任务7 仍可推荐。
-- 任务7 来源：任务5 的首板二板、连续上涨、量价齐升三个固定分组；最终名额为首板 2 + 量价 2 + 连涨 8，总数 12。
-- 任务7 中首板二板走回调承接，连续上涨走回调低吸（-3%~+0.5%、收盘位≤0.45、尾盘-3%~0），量价齐升走尾盘强度；临近解禁只告警，不拦截。
-- 任务7 在三个固定分组都无候选时直接失败，避免空跑。
-- 任务8 按 3 个来源分开统计推荐组表现。
+- 任务7 来源：任务5 的首板二板、连续上涨两个固定分组；最终名额为首板 2 + 连涨 10，总数 12。
+- 任务7 中首板二板走回调承接，连续上涨走回调低吸（-3%~+0.5%、收盘位≤0.45、尾盘-3%~0）；临近解禁只告警，不拦截。
+- 任务7 在首板二板、连续上涨两个固定分组都无候选时直接失败，避免空跑。
+- 任务8 按 2 个来源分开统计推荐组表现。
 
 ### 5. 数据源
 - 每日行情：腾讯 `qt.gtimg.cn` 批量接口（GB18030，60 只/批，覆盖沪/深/北）。
@@ -126,3 +126,6 @@ IdeaProjects/
 - `sql/stock_job_resequence.sql`：任务按业务流重排为 1~10
 - `sql/stock_menu_cleanup.sql`：删除板块/K线菜单
 - `sql/stock_cleanup_phase5.sql`：删除废弃表与旧 job
+- `sql/stock_remove_volume_price_add_observation.sql`：移除量价齐升分组，任务5 新增观察池
+- `sql/stock_group_stock_add_create_time.sql`：分组成员增加入池时间 create_time
+- `sql/stock_group_stock_add_manual_flag.sql`：分组成员增加手工标记 is_manual

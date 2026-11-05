@@ -68,7 +68,10 @@ CREATE TABLE `stock_group` (
 CREATE TABLE `stock_group_stock` (
                                      `group_id` bigint NOT NULL COMMENT '分组ID',
                                      `stock_code` varchar(20) NOT NULL COMMENT '股票代码',
-                                     PRIMARY KEY (`group_id`,`stock_code`)
+                                     `create_time` datetime DEFAULT NULL COMMENT '加入分组时间（观察池为首次入池日）',
+                                     `is_manual` tinyint(1) NOT NULL DEFAULT '0' COMMENT '是否手工加入：1=手工，0=规则',
+                                     PRIMARY KEY (`group_id`,`stock_code`),
+                                     KEY `idx_group_create_time` (`group_id`,`create_time`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='股票分组-股票关联表';
 
 

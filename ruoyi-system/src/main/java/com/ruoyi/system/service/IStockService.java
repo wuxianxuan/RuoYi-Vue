@@ -22,15 +22,13 @@ public interface IStockService
     List<Stock> selectStockList(Stock stock);
 
     /**
-     * 基础页受限编辑：只更新备注和所属分组
+     * 基础页受限编辑：只更新所属分组
      *
      * @param id       股票主键
-     * @param remark   备注
      * @param groupIds 分组 ID 数组（空数组表示清空分组）
-     * @param updateBy 更新人
      * @return 结果
      */
-    int updateStockProfile(Long id, String remark, Long[] groupIds, String updateBy);
+    int updateStockProfile(Long id, Long[] groupIds);
 
     /**
      * 根据分组ID查询股票列表

@@ -21,6 +21,7 @@
         <result property="turnoverAmount"  column="turnover_amount"    />
         <result property="circulatingShares" column="circulating_shares" />
         <result property="recommendSource" column="recommend_source" />
+        <result property="groupCreateTime" column="group_create_time" />
         <result property="lastLimitUpDate" column="last_limit_up_date" />
         <result property="maxLimitUpBoard" column="max_limit_up_board" />
         <result property="maxLimitUpBoardDate" column="max_limit_up_board_date" />
@@ -46,11 +47,10 @@
         left join (
             select p.stock_code,
                    group_concat(distinct case p.source
-                       when 'VOLUME_PRICE' then '量价'
                        when 'CONTINUOUS_RISE' then '连涨'
                        else p.source end
                        order by case p.source
-                           when 'VOLUME_PRICE' then 1 when 'CONTINUOUS_RISE' then 2
+                           when 'CONTINUOUS_RISE' then 1
                            else 9 end
                        separator '/') as recommend_source
             from stock_recommend_pool p
@@ -118,8 +118,7 @@
         </where>
         order by
             case
-                when rp.recommend_source like '%量价%' then 1
-                when rp.recommend_source like '%连涨%' then 2
+                when rp.recommend_source like '%连涨%' then 1
                 else 9
             end asc,
             ifnull(s.max_limit_up_board, 0) desc,
@@ -270,12 +269,13 @@
                s.turnover_rate, s.volume_ratio, s.amplitude,
                s.turnover_amount, s.circulating_shares,
                s.create_by, s.create_time, s.update_by, s.update_time, s.remark,
+               sgs.create_time as group_create_time,
                rp.recommend_source
         from stock s
                  inner join stock_group_stock sgs on s.stock_code = sgs.stock_code
                  <include refid="latestPoolSourceJoin"/>
         where sgs.group_id = #{groupId}
-        order by s.id desc
+        order by sgs.create_time desc, sgs.stock_code asc
     </select>
 
     <select id="selectGroupIdsByStockCode" parameterType="String" resultType="Long">
@@ -283,9 +283,9 @@
     </select>
 
     <insert id="insertStockGroups">
-        insert into stock_group_stock (stock_code, group_id) values
+        insert into stock_group_stock (stock_code, group_id, create_time, is_manual) values
         <foreach item="groupId" collection="groupIds" separator=",">
-            (#{stockCode}, #{groupId})
+            (#{stockCode}, #{groupId}, sysdate(), 1)
         </foreach>
     </insert>
 
@@ -345,15 +345,6 @@
             #{code}
         </foreach>
     </select>
-
-    <!-- 基础页受限编辑：只允许改备注 -->
-    <update id="updateStockRemark">
-        update stock
-        set remark = #{remark,jdbcType=VARCHAR},
-            update_by = #{updateBy,jdbcType=VARCHAR},
-            update_time = sysdate()
-        where id = #{id}
-    </update>
 
     <!-- 批量更新最新涨停日期（涨停数据采集后写入，仅向前不回退） -->
     <update id="updateLastLimitUpDate">
