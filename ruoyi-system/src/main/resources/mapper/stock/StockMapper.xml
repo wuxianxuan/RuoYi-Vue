@@ -20,7 +20,6 @@
         <result property="amplitude"       column="amplitude"          />
         <result property="turnoverAmount"  column="turnover_amount"    />
         <result property="circulatingShares" column="circulating_shares" />
-        <result property="recommendSource" column="recommend_source" />
         <result property="groupCreateTime" column="group_create_time" />
         <result property="lastLimitUpDate" column="last_limit_up_date" />
         <result property="maxLimitUpBoard" column="max_limit_up_board" />
@@ -43,22 +42,6 @@
         from stock
     </sql>
 
-    <sql id="latestPoolSourceJoin">
-        left join (
-            select p.stock_code,
-                   group_concat(distinct case p.source
-                       when 'CONTINUOUS_RISE' then '连涨'
-                       else p.source end
-                       order by case p.source
-                           when 'CONTINUOUS_RISE' then 1
-                           else 9 end
-                       separator '/') as recommend_source
-            from stock_recommend_pool p
-            where p.target_date = (select max(target_date) from stock_recommend_pool)
-            group by p.stock_code
-        ) rp on rp.stock_code = s.stock_code collate utf8mb4_general_ci
-    </sql>
-
     <select id="selectStockList" parameterType="Stock" resultMap="StockResult">
         select s.id, s.stock_code, s.stock_name, s.market,
         s.pe_ratio, s.circ_market_cap,
@@ -68,10 +51,8 @@
         s.create_by, s.create_time, s.update_by, s.update_time, s.remark,
         s.last_limit_up_date,
         s.max_limit_up_board,
-        s.max_limit_up_board_date,
-        rp.recommend_source
+        s.max_limit_up_board_date
         from stock s
-        <include refid="latestPoolSourceJoin"/>
         <where>
             <if test="stockCode != null  and stockCode != ''"> and s.stock_code = #{stockCode}</if>
             <if test="stockName != null  and stockName != ''"> and s.stock_name like concat('%', #{stockName}, '%')</if>
@@ -117,10 +98,6 @@
             </if>
         </where>
         order by
-            case
-                when rp.recommend_source like '%连涨%' then 1
-                else 9
-            end asc,
             ifnull(s.max_limit_up_board, 0) desc,
             s.stock_code asc
     </select>
@@ -269,11 +246,9 @@
                s.turnover_rate, s.volume_ratio, s.amplitude,
                s.turnover_amount, s.circulating_shares,
                s.create_by, s.create_time, s.update_by, s.update_time, s.remark,
-               sgs.create_time as group_create_time,
-               rp.recommend_source
+               sgs.create_time as group_create_time
         from stock s
                  inner join stock_group_stock sgs on s.stock_code = sgs.stock_code
-                 <include refid="latestPoolSourceJoin"/>
         where sgs.group_id = #{groupId}
         order by sgs.create_time desc, sgs.stock_code asc
     </select>
@@ -309,10 +284,8 @@
         s.current_price, s.change_rate, s.price_change, s.speed,
         s.turnover_rate, s.volume_ratio, s.amplitude,
         s.turnover_amount, s.circulating_shares,
-        s.create_by, s.create_time, s.update_by, s.update_time, s.remark,
-        rp.recommend_source
+        s.create_by, s.create_time, s.update_by, s.update_time, s.remark
         from stock s
-        <include refid="latestPoolSourceJoin"/>
         where s.stock_code not in (
         select stock_code from stock_group_stock where group_id = #{groupId}
         )

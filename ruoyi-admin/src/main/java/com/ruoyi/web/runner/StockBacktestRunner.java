@@ -1,7 +1,6 @@
 package com.ruoyi.web.runner;
 
 import com.ruoyi.system.mapper.StockKlineMapper;
-import com.ruoyi.system.service.IStockRecommendPoolService;
 import com.ruoyi.system.service.IStockTechnicalScreenService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -18,7 +17,7 @@ import java.util.List;
 
 /**
  * 历史回测/补数据运行器。仅在显式传入 --stock.backtest.run=true 时启动，
- * 正常启动不会执行。
+ * 正常启动不会执行。只重放技术选股分组（任务5）。
  *
  * 用法：
  *   java -jar ruoyi-admin.jar --stock.backtest.run=true \
@@ -36,9 +35,6 @@ public class StockBacktestRunner implements ApplicationRunner
 
     @Autowired
     private IStockTechnicalScreenService technicalScreenService;
-
-    @Autowired
-    private IStockRecommendPoolService recommendPoolService;
 
     @Autowired
     private ConfigurableApplicationContext applicationContext;
@@ -73,10 +69,8 @@ public class StockBacktestRunner implements ApplicationRunner
             try
             {
                 LocalDate dataDate = LocalDate.parse(date);
-                // 任务5：按历史截止日重算 3 个固定分组
+                // 按历史截止日重算技术选股分组
                 technicalScreenService.screen(dataDate);
-                // 任务6：基于该日分组生成次日推荐池
-                recommendPoolService.buildPool(dataDate);
                 ok++;
                 if (ok % 5 == 0 || ok == dates.size())
                 {

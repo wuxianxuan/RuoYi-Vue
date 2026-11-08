@@ -26,9 +26,6 @@ IdeaProjects/
 │   │       ├── StockListSyncTask.java        # 3 股票列表/新股同步
 │   │       ├── StockLockupSyncTask.java      # 4 解禁日程同步
 │   │       ├── StockTechnicalScreenTask.java # 5 技术选股分组（连续上涨5日/10日/观察池/跌停反转）
-│   │       ├── StockRecommendPoolTask.java   # 6 次日推荐池
-│   │       ├── StockTailRecommendTask.java   # 7 尾盘推荐
-│   │       ├── StockTailRecommendEvalTask.java # 8 次日表现回填
 │   │       ├── StockDataCheckTask.java       # 9 数据完整性校验
 │   │       └── StockGroupCleanTask.java      # 10 日期分组清理
 │   ├── ruoyi-common/    # 工具类
@@ -52,6 +49,7 @@ IdeaProjects/
 |---|---|---|---|
 | 股票基础 | `views/stock/base/index.vue` | `StockController` (`/stock/base`) | `IStockService` |
 | 分组管理 | `views/stock/group/index.vue` | `StockGroupController` (`/stock/group`) | `IStockGroupService` |
+| 持仓排雷 | `views/stock/risk/index.vue` | `StockRiskController` (`/stock/risk`) | `IStockRiskCheckService` |
 | 日K悬浮窗 | `components/StockKlineDialog` | `StockKlineController` (`/stock/kline`) | `IStockKlineService` |
 
 > 板块管理、K线查询页已删除；行业/概念维度已整体移除。
@@ -64,11 +62,9 @@ IdeaProjects/
 16:05  3  股票列表/新股同步（每周五）
 16:20  4  东财解禁同步
 16:40  5  技术选股分组（连续上涨5日 + 10日候选池 + 观察池 + 跌停反转）
-17:00  6  次日推荐池（已暂停）
-17:10  8  尾盘推荐次日表现回填（已暂停）
+16:50  11 持仓排雷（读观察池，5 项检查写 stock_risk_check）
 17:20  9  数据完整性校验
 18:00  10 历史日期分组清理（每周五）
-14:45  7  尾盘推荐（已暂停）
 ```
 
 ## 关键设计规则
@@ -80,8 +76,8 @@ IdeaProjects/
 
 ### 2. 股票基础页
 - 筛选：代码、名称、市场、所属分组、现价、涨跌幅、换手、量比、成交额。
-- 列：代码、名称、市场、来源、所属分组、现价、涨跌幅、年初至今、换手、量比、振幅、成交额、流通市值、市盈率、涨停（合并列）、操作。
-- 默认按来源排序：**连涨 → 其他**；来源只表示任务6 推荐池来源。
+- 列：代码、名称、市场、所属分组、现价、涨跌幅、年初至今、换手、量比、振幅、成交额、流通市值、市盈率、涨停（合并列）、操作。
+- 默认按历史最高连板数倒序、代码升序；**来源字段已整体移除**（`Stock.recommendSource`、推荐池联表、前端来源列/标签全部删除）。
 - 「涨停」列合并展示最新涨停日期 + 历史最高连板数，tooltip 显示最高连板日期。
 - 行操作只剩「走势」「修改」；「走势」打开 `StockKlineDialog` 展示近 3 个月日K + MA5/10/20 + 成交量，tooltip 附带当天市场上涨/下跌家数与涨跌比。
 
@@ -89,23 +85,15 @@ IdeaProjects/
 - 新增/修改只保留分组名称、备注，不再有排序字段。
 - 列表按 `update_time desc, id desc` 排序；分组加/删股票时通过 `touchGroup` 刷新更新时间。
 - 工具栏只保留新增/删除，行内操作保留修改/删除/新增股票/股票列表。
-- 股票列表弹窗展示推荐池来源（连涨）；观察池展示「入池时间」并按入池时间倒序；支持批量删除、导出 TXT、导入 TXT/SEL（一行/一条代码）。
+- 股票列表弹窗展示成员、入池时间（观察池按入池时间倒序）；支持批量删除、导出 TXT、导入 TXT/SEL（一行/一条代码）。
+- 分组管理只做「分组 + 成员」本身：排雷结果已移到「股票管理 → 持仓排雷」页面。
 - 固定技术分组：`连续上涨5日`（最近5日每天收盘>前收，近5日有涨停记录剔除，每日覆盖）、`连续上涨10日`（5日组入池的候选池，累积；入池后先观察5个交易日，5日内回调>5%或次数>1提前删除，满5个交易日后才检查最近10日≤1次回调且幅度≤5%，满足才移入观察池）、`连续上涨观察池`（合格池，累积，手动维护）、`跌停反转`（T-2涨停、T-1跌停、T跌停，入组5个交易日后删除），由任务 5 每日 16:40 维护。
 - 任务5 日常只加载最近 **10 个交易日 + 1 根前收**；只有 `screen(date)` 回测/补数据才加载 90 个日历日。
-- 首板二板不再由任务5 维护；任务7 仍暂读旧 `首板二板` 分组，后续需替换。
 
-### 4. 推荐池（任务6 → 任务7，已暂停）
+### 4. 推荐池 / 尾盘推荐（已整体删除）
 
-> 任务6/7/8 已在 sys_job 暂停（status=1），代码、表、分组和历史数据保留，可随时恢复。
-- `stock_recommend_pool` 按 `(target_date, stock_code, source)` 唯一，任务6 只有 1 个来源：`CONTINUOUS_RISE`。
-- 任务6 该来源最多入池 50 只，总数上限 50。
-- 任务6 只读任务5 的连续上涨5日分组；当日涨停股本来就不在该分组。
-- 解禁不做硬过滤：未来 30 天内最近一笔解禁，任何比例都在 `reason` 备注日期；0~15 天额外写 `extra.unlockAlert=true` 并告警，但仍保留在池中、任务7 仍可推荐。
-- 任务7 来源：任务5 的首板二板、连续上涨5日两个固定分组；最终名额为首板 2 + 连涨 10，总数 12。
-- 任务7 中首板二板走回调承接，连续上涨5日走回调低吸（-3%~+0.5%、收盘位≤0.45、尾盘-3%~0）；临近解禁只告警，不拦截。
-- 任务7 在首板二板、连续上涨5日两个固定分组都无候选时直接失败，避免空跑。
-- 首板二板已不由任务5 维护，任务7 暂读旧分组结果，后续需替换。
-- 任务8 按 2 个来源分开统计推荐组表现。
+> 任务 6（次日推荐池）、7（尾盘推荐）、8（尾盘回填）已于 2026-11 彻底删除：job 行、Task、Service、Mapper、配置、回测 Runner 全部移除。
+> 相关数据表 `stock_recommend_pool` / `stock_tail_recommend_record` / `stock_tail_recommend_run` 保留但已无代码读写，需要清库时执行 `sql/remove_right_side_and_tasks.sql` 末尾的 DROP。
 
 ### 5. 数据源
 - 每日行情：腾讯 `qt.gtimg.cn` 批量接口（GB18030，60 只/批，覆盖沪/深/北）。
@@ -121,17 +109,19 @@ IdeaProjects/
 ## 数据库脚本
 
 - `sql/stock_lockup_schedule.sql`：解禁日程表
-- `sql/stock_recommend_pool.sql`：次日推荐池
-- `sql/stock_tail_recommend_add_source.sql`：推荐记录来源字段
 - `sql/stock_job_refactor.sql`：任务调整
 - `sql/stock_job_add_list_sync.sql`：股票列表同步任务
 - `sql/stock_job_add_ops.sql`：分组清理/数据校验任务
 - `sql/stock_job_add_technical_screen.sql`：用技术选股任务替换旧趋势任务（job 5）
-- `sql/stock_job_resequence.sql`：任务按业务流重排为 1~10
+- `sql/stock_job_resequence.sql`：任务按业务流重排
 - `sql/stock_menu_cleanup.sql`：删除板块/K线菜单
 - `sql/stock_cleanup_phase5.sql`：删除废弃表与旧 job
 - `sql/stock_remove_volume_price_add_observation.sql`：移除量价齐升分组，任务5 新增观察池
 - `sql/stock_group_stock_add_create_time.sql`：分组成员增加入池时间 create_time
 - `sql/stock_group_stock_add_manual_flag.sql`：分组成员增加手工标记 is_manual
 - `sql/stock_market_breadth.sql`：每日市场涨跌宽度表
-- `sql/stock_pause_recommend_jobs.sql`：暂停任务6/7/8（保留代码和数据）
+- `sql/stock_risk_check.sql`：持仓排雷结果表 + 任务11
+- `sql/stock_risk_menu.sql`：股票管理下新增「持仓排雷」菜单
+- `sql/remove_right_side_and_tasks.sql`：移除右侧交易模块与任务6/7/8（含可选 DROP）
+
+> 历史脚本 `stock_recommend_pool.sql` / `stock_tail_recommend_add_source.sql` / `stock_pause_recommend_jobs.sql` 仅作迁移记录保留，对应功能已删除。

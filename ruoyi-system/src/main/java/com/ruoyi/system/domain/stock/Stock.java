@@ -40,10 +40,6 @@ public class Stock extends BaseEntity
     @Excel(name = "所属分组", width = 20, sort = 6)
     private String groupNamesStr;
 
-    /** 最新推荐池来源（非持久化，多个来源用 / 分隔） */
-    @Excel(name = "推荐来源", sort = 7)
-    private String recommendSource;
-
     /** 加入分组时间（非持久化，分组股票列表联表 stock_group_stock.create_time 填充） */
     private Date groupCreateTime;
 
@@ -248,16 +244,6 @@ public class Stock extends BaseEntity
     public void setGroupNamesStr(String groupNamesStr)
     {
         this.groupNamesStr = groupNamesStr;
-    }
-
-    public String getRecommendSource()
-    {
-        return recommendSource;
-    }
-
-    public void setRecommendSource(String recommendSource)
-    {
-        this.recommendSource = recommendSource;
     }
 
     public Date getGroupCreateTime()
