@@ -25,6 +25,13 @@ public interface StockLockupScheduleMapper
     List<StockLockupSchedule> selectByFreeDateRange(@Param("start") Date start, @Param("end") Date end);
 
     /**
+     * 查询指定日期区间内、指定股票的解禁日程（排雷用）
+     */
+    List<StockLockupSchedule> selectByFreeDateRangeAndCodes(@Param("start") Date start,
+                                                            @Param("end") Date end,
+                                                            @Param("codes") List<String> codes);
+
+    /**
      * 查询存在大比例解禁风险的股票代码
      *
      * @param start    区间开始（含）

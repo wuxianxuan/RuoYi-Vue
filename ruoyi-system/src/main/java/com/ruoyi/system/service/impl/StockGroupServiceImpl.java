@@ -201,6 +201,23 @@ public class StockGroupServiceImpl implements IStockGroupService
     }
 
     @Override
+    @Transactional
+    public int appendGroupStocksWithTime(Long groupId, List<StockGroupMember> members)
+    {
+        if (groupId == null || members == null || members.isEmpty())
+        {
+            return 0;
+        }
+        for (StockGroupMember member : members)
+        {
+            member.setIsManual(0);
+        }
+        int rows = stockGroupMapper.insertGroupStocksWithTime(groupId, members);
+        stockGroupMapper.touchGroup(groupId);
+        return rows;
+    }
+
+    @Override
     public List<Stock> selectStocksByGroupId(Long groupId)
     {
         return stockMapper.selectStocksByGroupId(groupId);

@@ -28,9 +28,14 @@ public interface IStockGroupService {
     public int insertGroupStocksIgnore(Long groupId, String[] stockCodes);
 
     /**
-     * 全量替换分组的规则成员（is_manual=0），保留手工成员；观察池每日重算用。
+     * 全量替换分组的规则成员（is_manual=0），保留手工成员；连续上涨10日候选池每日重算用。
      */
     public int replaceRuleGroupStocksWithTime(Long groupId, List<StockGroupMember> members);
+
+    /**
+     * 追加规则成员（INSERT IGNORE），保留已有成员与手工成员；观察池累积用。
+     */
+    public int appendGroupStocksWithTime(Long groupId, List<StockGroupMember> members);
 
     public int deleteGroupStocks(Long groupId, String[] stockCodes);
 

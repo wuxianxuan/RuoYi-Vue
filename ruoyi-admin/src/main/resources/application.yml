@@ -186,6 +186,30 @@ stock:
   data-check:
     quote-min: 5000
     kline-min: 5000
+  # 3-5 天持仓排雷（任务11）
+  risk:
+    # 默认检查的分组
+    group: 连续上涨观察池
+    # 核心窗口：未来 N 个交易日
+    window-days: 5
+    # 公告回看天数
+    ann-lookback-days: 90
+    # 解禁往后看天数
+    lift-forward-days: 30
+    # 减持回看天数
+    reduce-lookback-days: 90
+    # 解禁分级（单位：%）
+    lift-float-a: 100     # 占流通 >=100% -> A
+    lift-total-a: 30      # 占总股本 >=30% -> A
+    lift-ratio-a: 20      # 5 日内占流通 >=20% -> A
+    lift-ratio-b: 10      # 5 日内占流通 >=10% -> B
+    lift-total-b: 10      # 占总股本 >=10% -> B
+    lift-cap-b-yi: 20     # 5 日内 >=20 亿且占流通>=5% -> B
+    lift-near-float: 20   # 6~15 个交易日占流通 >=20% -> B
+    lift-near-cap-yi: 50  # 6~15 个交易日 >=50 亿 -> B
+    # 减持：占总股本比例阈值（%）
+    reduce-rate-b: 1.0
+    reduce-rate-big-b: 0.5
   # K线数据源
   kline:
     tencent:
@@ -201,21 +225,27 @@ stock:
     exclude-st: true
     # 排除的代码前缀：创业板、科创板
     exclude-code-prefixes: 300,301,688,689
-    # 连续上涨：至少连续 N 个交易日“收阳或收盘高于昨收”，每日全量覆盖
+    # 连续上涨5日：最近 N 个交易日每天收盘>前收，近 N 日有涨停记录剔除；每日全量覆盖
     consecutive-days: 5
-    consecutive-group: 连续上涨
-    # 观察池：连续上涨入池；ATR20 回撤 > 2 或 20 个交易日不创新高出池
-    observation-group: 观察池
-    # 重放回看日历天数（需覆盖 ATR20 预热与波段历史）
-    observation-lookback-days: 120
-    # ATR 周期
-    observation-atr-period: 20
-    # 回撤出池阈值（ATR 倍数）
-    observation-delete-atr: 2.0
-    # 时间止损：连续多少个交易日不创新高移出（<=0 关闭）
-    observation-max-days-without-high: 20
-    # 首板二板：当日涨停记录中只保留 1 板/2 板
-    first-second-group: 首板二板
+    consecutive5-group: 连续上涨5日
+    # 连续上涨10日：5日组入池的候选池（累积），合格后移入观察池
+    consecutive10-group: 连续上涨10日
+    # 连续上涨观察池：合格池（累积，手动维护）
+    observation-group: 连续上涨观察池
+    # 回测/补数据才用的全量回看日历天数
+    observation-lookback-days: 90
+    # 日常运行最多加载的交易日数（另加 1 根前收，用于 10 日涨跌幅）
+    daily-lookback-trade-days: 10
+    # 10 日窗口
+    ten-day-window: 10
+    # 10 日窗口内允许的回调次数
+    max-pullback-count: 1
+    # 单次回调幅度上限(%)
+    max-pullback-pct: 5.0
+    # 入池后多少个交易日内执行提前删除
+    early-check-days: 5
+    # 跌停反转：入组日+5个完整交易日内出现 T-2涨停、T-1跌停、T跌停；第6个交易日起移出
+    limit-down-reversal-group: 跌停反转
   # 次日推荐池（任务6 盘后生成，任务7 次日盘中消费）
   recommend-pool:
     # 推荐池分组名前缀（实际名称为 前缀_目标交易日）
@@ -279,7 +309,7 @@ stock:
     group-name: 尾盘推荐
     # 首板二板固定分组
     first-second-group: 首板二板
-    continuous-group: 连续上涨
+    continuous-group: 连续上涨5日
     # 规则版本：写入实验记录表，调整参数时同步改这里，便于对比不同参数组合的实际表现
     rule-version: v5
     # 分时K线类型

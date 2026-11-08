@@ -51,6 +51,19 @@
         order by free_date asc, stock_code asc
     </select>
 
+    <select id="selectByFreeDateRangeAndCodes" resultMap="StockLockupScheduleResult">
+        select id, stock_code, stock_name, free_date, free_shares, lift_market_cap,
+               free_ratio, total_ratio, shares_type, holder_num, source, create_time, update_time
+        from stock_lockup_schedule
+        where free_date &gt;= #{start}
+          and free_date &lt;= #{end}
+          and stock_code in
+        <foreach collection="codes" item="code" open="(" separator="," close=")">
+            #{code}
+        </foreach>
+        order by free_date asc, stock_code asc
+    </select>
+
     <select id="selectRiskCodes" resultType="java.lang.String">
         select distinct stock_code
         from stock_lockup_schedule

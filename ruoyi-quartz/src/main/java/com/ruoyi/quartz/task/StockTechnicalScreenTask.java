@@ -5,7 +5,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 /**
- * 任务5. 技术选股固定分组：连续上涨、观察池（连涨入池，ATR20 回撤/时间止损出池）、首板二板。
+ * 任务5. 技术选股固定分组：连续上涨5日、连续上涨10日（候选池）、连续上涨观察池（合格累积池）、跌停反转。
  */
 @Component("stockTechnicalScreenTask")
 public class StockTechnicalScreenTask

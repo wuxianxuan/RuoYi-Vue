@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.ruoyi.system.mapper.StockMarketBreadthMapper">
+
+    <resultMap type="StockMarketBreadth" id="StockMarketBreadthResult">
+        <result property="tradeDate"     column="trade_date"      />
+        <result property="totalCount"    column="total_count"     />
+        <result property="upCount"       column="up_count"        />
+        <result property="downCount"     column="down_count"      />
+        <result property="flatCount"     column="flat_count"      />
+        <result property="upDownRatio"   column="up_down_ratio"   />
+        <result property="upRatio"       column="up_ratio"        />
+        <result property="downRatio"     column="down_ratio"      />
+        <result property="avgChange"     column="avg_change"      />
+        <result property="medianChange"  column="median_change"   />
+        <result property="createTime"    column="create_time"     />
+        <result property="updateTime"    column="update_time"     />
+    </resultMap>
+
+    <insert id="upsert" parameterType="StockMarketBreadth">
+        insert into stock_market_breadth (
+            trade_date, total_count, up_count, down_count, flat_count,
+            up_down_ratio, up_ratio, down_ratio, avg_change, median_change,
+            create_time, update_time
+        ) values (
+            #{tradeDate}, #{totalCount}, #{upCount}, #{downCount}, #{flatCount},
+            #{upDownRatio}, #{upRatio}, #{downRatio}, #{avgChange}, #{medianChange},
+            sysdate(), sysdate()
+        )
+        on duplicate key update
+            total_count = values(total_count),
+            up_count = values(up_count),
+            down_count = values(down_count),
+            flat_count = values(flat_count),
+            up_down_ratio = values(up_down_ratio),
+            up_ratio = values(up_ratio),
+            down_ratio = values(down_ratio),
+            avg_change = values(avg_change),
+            median_change = values(median_change),
+            update_time = sysdate()
+    </insert>
+
+    <select id="selectByTradeDate" resultMap="StockMarketBreadthResult">
+        select trade_date, total_count, up_count, down_count, flat_count,
+               up_down_ratio, up_ratio, down_ratio, avg_change, median_change,
+               create_time, update_time
+        from stock_market_breadth
+        where trade_date = #{tradeDate}
+    </select>
+
+    <select id="selectByDateRange" resultMap="StockMarketBreadthResult">
+        select trade_date, total_count, up_count, down_count, flat_count,
+               up_down_ratio, up_ratio, down_ratio, avg_change, median_change,
+               create_time, update_time
+        from stock_market_breadth
+        where trade_date between #{startDate} and #{endDate}
+        order by trade_date asc
+    </select>
+
+</mapper>

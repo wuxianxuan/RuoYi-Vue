@@ -33,8 +33,8 @@ import java.util.stream.Collectors;
 /**
  * 次日推荐池实现
  *
- * 1 个来源：连续上涨，总数上限 50。
- * 直接读任务5 的连续上涨固定分组，按入池上限取候选。
+ * 1 个来源：连续上涨5日，总数上限 50。
+ * 直接读任务5 的连续上涨5日固定分组，按入池上限取候选。
  * 解禁不做硬过滤：未来 30 天最近一笔解禁写 reason；0~15 天额外写 unlockAlert 告警，但仍保留。
  *
  * @author ruoyi
@@ -104,8 +104,8 @@ public class StockRecommendPoolServiceImpl implements IStockRecommendPoolService
         stockRecommendPoolMapper.deleteByTargetDate(java.sql.Date.valueOf(targetDate));
 
         List<StockRecommendPool> pool = new ArrayList<>();
-        // 连续上涨是唯一来源，最多入池 50 只
-        pool.addAll(buildGroupPool("连续上涨", SOURCE_CONTINUOUS_RISE, continuousSize));
+        // 连续上涨5日是唯一来源，最多入池 50 只
+        pool.addAll(buildGroupPool("连续上涨5日", SOURCE_CONTINUOUS_RISE, continuousSize));
         if (pool.size() > 50)
         {
             pool = new ArrayList<>(pool.subList(0, 50));
@@ -116,7 +116,7 @@ public class StockRecommendPoolServiceImpl implements IStockRecommendPoolService
 
         if (pool.isEmpty())
         {
-            log.warn("推荐池为空：连续上涨分组无候选");
+            log.warn("推荐池为空：连续上涨5日分组无候选");
             return;
         }
 
@@ -154,7 +154,7 @@ public class StockRecommendPoolServiceImpl implements IStockRecommendPoolService
         return latest == null ? null : new java.sql.Date(latest.getTime()).toLocalDate();
     }
 
-    // ==================== 分组来源（连续上涨） ====================
+    // ==================== 分组来源（连续上涨5日） ====================
 
     private List<StockRecommendPool> buildGroupPool(String groupName, String source, int limit)
     {

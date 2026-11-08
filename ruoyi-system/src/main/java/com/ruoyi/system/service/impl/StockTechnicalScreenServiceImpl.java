@@ -17,6 +17,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -26,28 +27,24 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /**
  * 技术选股固定分组。
  *
- * 口径：
- *   - 连续上涨：最近 N 个交易日，每天“收阳线 或 收盘价高于昨收”，每日全量覆盖；
- *   - 观察池：以「连续上涨」为入池信号，每日从 lookback 个日历日前开始重放：
- *       阶段高点 = 入池以来最高收盘价；
- *       ATR20 回撤 = (阶段高点 - 当日收盘) / ATR20；
- *       回撤 > 2 或连续 20 个交易日不创新高 → 出池；
- *       不设冷却期，出池后再次满足连续上涨即可重新入池；
- *   - 首板二板：当日涨停记录中只留 1 板/2 板；
- *   - 默认 N=5；只扫沪深主板，排除 ST 和 300/301/688/689。
+ * 新流程：
+ *   连续上涨5日（每日覆盖）
+ *     → 每天复制进连续上涨10日（候选池，累积）
+ *     → 入池后先观察5个交易日，5日内回调>1次或单次跌幅>5%提前删除
+ *     → 满5个交易日后，最近10个交易日≤1次回调且回调幅度≤5%，才从10日池移入连续上涨观察池
+ *   连续上涨观察池（合格池，累积，后续手动维护）
+ *   跌停反转（最近5个交易日内 T-2涨停、T-1跌停、T跌停；入组5个交易日后删除）
+ *
+ * 默认 5 日、10 日窗口、回调阈值 5%，只扫沪深主板并排除 ST 和 300/301/688/689。
  */
 @Service
 public class StockTechnicalScreenServiceImpl implements IStockTechnicalScreenService
 {
     private static final Logger log = LoggerFactory.getLogger(StockTechnicalScreenServiceImpl.class);
-
-    private static final Pattern BOARD_PATTERN = Pattern.compile("(\\d+)板$");
 
     @Autowired
     private StockMapper stockMapper;
@@ -73,43 +70,59 @@ public class StockTechnicalScreenServiceImpl implements IStockTechnicalScreenSer
     @Value("${stock.technical-screen.consecutive-days:5}")
     private int consecutiveDays;
 
-    @Value("${stock.technical-screen.consecutive-group:连续上涨}")
-    private String consecutiveGroup;
+    @Value("${stock.technical-screen.consecutive5-group:连续上涨5日}")
+    private String consecutive5Group;
 
-    /** 观察池分组名 */
-    @Value("${stock.technical-screen.observation-group:观察池}")
+    @Value("${stock.technical-screen.consecutive10-group:连续上涨10日}")
+    private String consecutive10Group;
+
+    @Value("${stock.technical-screen.observation-group:连续上涨观察池}")
     private String observationGroup;
 
-    /** 观察池重放回看日历天数（需覆盖 ATR20 预热与波段历史） */
-    @Value("${stock.technical-screen.observation-lookback-days:120}")
+    @Value("${stock.technical-screen.observation-lookback-days:90}")
     private int observationLookbackDays;
 
-    /** 观察池 ATR 周期 */
-    @Value("${stock.technical-screen.observation-atr-period:20}")
-    private int observationAtrPeriod;
+    /** 日常运行加载的交易日数（另加 1 根前收，用于 10 日涨跌幅） */
+    @Value("${stock.technical-screen.daily-lookback-trade-days:10}")
+    private int dailyLookbackTradeDays;
 
-    /** 观察池回撤出池阈值（ATR 倍数） */
-    @Value("${stock.technical-screen.observation-delete-atr:2.0}")
-    private double observationDeleteAtr;
+    @Value("${stock.technical-screen.ten-day-window:10}")
+    private int tenDayWindow;
 
-    /** 观察池时间止损：连续多少个交易日不创新高移出（<=0 关闭） */
-    @Value("${stock.technical-screen.observation-max-days-without-high:20}")
-    private int observationMaxDaysWithoutHigh;
+    /** 10 日窗口内允许的回调次数 */
+    @Value("${stock.technical-screen.max-pullback-count:1}")
+    private int maxPullbackCount;
 
-    @Value("${stock.technical-screen.first-second-group:首板二板}")
-    private String firstSecondGroup;
+    /** 单次回调幅度上限（%） */
+    @Value("${stock.technical-screen.max-pullback-pct:5.0}")
+    private double maxPullbackPct;
+
+    /** 入池后多少交易日内执行提前删除检查 */
+    @Value("${stock.technical-screen.early-check-days:5}")
+    private int earlyCheckDays;
+
+    @Value("${stock.technical-screen.limit-down-reversal-group:跌停反转}")
+    private String limitDownReversalGroup;
 
     @Override
     public void screen()
     {
-        screen(LocalDate.now());
+        screenInternal(null);
     }
 
     @Override
     public void screen(LocalDate asOf)
     {
-        // 以最近一个有日K的交易日为数据日；周末/节假日手动执行也不会取空
-        LocalDate requestDate = asOf == null ? LocalDate.now() : asOf;
+        screenInternal(asOf);
+    }
+
+    /**
+     * @param asOf null=日常增量（最近10个交易日）；非null=回测/补数据（90个日历日全量重放）
+     */
+    private void screenInternal(LocalDate asOf)
+    {
+        boolean backtest = asOf != null;
+        LocalDate requestDate = backtest ? asOf : LocalDate.now();
         String maxTradeDate = stockKlineMapper.selectMaxTradeDateBefore(requestDate.plusDays(1).toString());
         if (maxTradeDate == null || maxTradeDate.isEmpty())
         {
@@ -117,7 +130,6 @@ public class StockTechnicalScreenServiceImpl implements IStockTechnicalScreenSer
             return;
         }
         LocalDate dataDate = LocalDate.parse(maxTradeDate);
-        int maxDays = consecutiveDays;
 
         List<String> marketList = parseList(markets);
         List<Stock> stocks = stockMapper.selectStocksByMarkets(marketList);
@@ -151,10 +163,11 @@ public class StockTechnicalScreenServiceImpl implements IStockTechnicalScreenSer
             log.warn("技术选股分组：过滤后没有候选股票");
             return;
         }
-        Set<String> candidateCodes = new LinkedHashSet<>(codes);
-
-        // 观察池要重放 lookback 天，连涨本身只需要最近 6 根
-        String startDate = dataDate.minusDays(observationLookbackDays).toString();
+        // 日常只加载最近10个交易日+1根前收；回测才回放90个日历日
+        String startDate = backtest
+                ? dataDate.minusDays(observationLookbackDays).toString()
+                : dailyStartDate(dataDate);
+        log.info("技术选股分组：模式={}，数据日={}，K线起点={}", backtest ? "回测" : "日常", dataDate, startDate);
         List<StockKline> klines = stockKlineMapper.selectKlineByCodesAndDays(
                 codes, "D", startDate, dataDate.toString());
         Map<String, List<StockKline>> byCode = new HashMap<>();
@@ -169,11 +182,9 @@ public class StockTechnicalScreenServiceImpl implements IStockTechnicalScreenSer
             }
         }
 
-        // 一次性取回看窗口的涨停记录：既用于当日连涨剔除，也用于观察池历史重放
         List<StockLimitUpRecord> limitUpRecords = stockLimitUpRecordMapper.selectByTradeDateRange(
                 startDate, dataDate.toString());
         Map<LocalDate, Set<String>> limitUpByDate = new HashMap<>();
-        List<StockLimitUpRecord> todayLimitUpRecords = new ArrayList<>();
         if (limitUpRecords != null)
         {
             for (StockLimitUpRecord record : limitUpRecords)
@@ -185,21 +196,21 @@ public class StockTechnicalScreenServiceImpl implements IStockTechnicalScreenSer
                 LocalDate recordDate = toLocalDate(record.getTradeDate());
                 limitUpByDate.computeIfAbsent(recordDate, k -> new LinkedHashSet<>())
                         .add(record.getSecuCode());
-                if (dataDate.equals(recordDate))
-                {
-                    todayLimitUpRecords.add(record);
-                }
             }
         }
         Set<String> todayLimitUpCodes = limitUpByDate.getOrDefault(dataDate, Collections.emptySet());
 
-        Set<String> consecutiveCodes = new LinkedHashSet<>();
-        List<StockGroupMember> observationMembers = new ArrayList<>();
+        // 已在最终观察池中的股票：不再进入10日候选池
+        Set<String> observationCodes = loadObservationCodes();
+        Set<String> fiveDayCodes = new LinkedHashSet<>();
+        List<StockGroupMember> tenDayCandidates = new ArrayList<>();
+        List<StockGroupMember> newQualified = new ArrayList<>();
+
         for (Map.Entry<String, List<StockKline>> entry : byCode.entrySet())
         {
             List<StockKline> bars = entry.getValue();
             bars.sort(Comparator.comparing(StockKline::getTradeTime));
-            if (bars.size() <= maxDays)
+            if (bars.size() <= consecutiveDays)
             {
                 continue;
             }
@@ -210,177 +221,236 @@ public class StockTechnicalScreenServiceImpl implements IStockTechnicalScreenSer
                 continue;
             }
             String code = entry.getKey();
+            int lastIdx = bars.size() - 1;
 
-            // 连续上涨：当日结果
-            if (!todayLimitUpCodes.contains(code)
-                    && hasConsecutiveRise(bars, bars.size() - 1, consecutiveDays))
+            // 连续上涨5日：最近5个交易日每天收盘 > 前收，且近5日无涨停记录
+            if (hasFiveDayRise(bars, lastIdx)
+                    && !hasLimitUpInWindow(code, bars, lastIdx, consecutiveDays, limitUpByDate))
             {
-                consecutiveCodes.add(code);
+                fiveDayCodes.add(code);
             }
 
-            // 观察池：从回看起点逐日重放，判断当日是否仍在池
-            ObservationState state = runObservationState(code, bars, limitUpByDate);
-            if (state.inPool)
+            if (observationCodes.contains(code))
             {
-                StockGroupMember member = new StockGroupMember();
-                member.setStockCode(code);
-                member.setCreateTime(java.sql.Date.valueOf(state.enterDate));
-                observationMembers.add(member);
+                continue;
+            }
+
+            PoolResult result = runWaitingPool(code, bars, limitUpByDate);
+            if (result.qualified)
+            {
+                newQualified.add(member(code, result.qualifyDate));
+                observationCodes.add(code);
+            }
+            else if (result.candidate)
+            {
+                tenDayCandidates.add(member(code, result.entryDate));
             }
         }
 
-        // 连续上涨：每日全量覆盖（清空后写入当日结果）
-        overwriteGroup(consecutiveGroup,
-                String.format("连续%d日上涨（收阳或收盘高于昨收），每日收盘后更新", consecutiveDays),
-                new ArrayList<>(consecutiveCodes));
+        overwriteGroup(consecutive5Group,
+                String.format("最近%d个交易日每天收盘>前收，近%d日有涨停记录剔除；每日覆盖", consecutiveDays, consecutiveDays),
+                new ArrayList<>(fiveDayCodes));
 
-        // 观察池：连涨入池 + ATR 回撤/时间止损出池；入池时间 = 首次连涨入池日
-        overwriteObservationGroup(observationMembers);
+        overwriteGroupWithTime(consecutive10Group,
+                String.format("5日组入池的候选池；入池%d日内回调>%.1f%%或回调次数>%d提前删除；最近%d日≤%d次回调且幅度≤%.1f%%则移入观察池",
+                        earlyCheckDays, maxPullbackPct, maxPullbackCount,
+                        tenDayWindow, maxPullbackCount, maxPullbackPct),
+                tenDayCandidates);
 
-        // 当日首板/二板：只保留 1 板/2 板
-        Set<String> firstSecondCodes = new LinkedHashSet<>();
-        for (StockLimitUpRecord record : todayLimitUpRecords)
-        {
-            String code = record.getSecuCode();
-            if (code == null || !candidateCodes.contains(code))
-            {
-                continue;
-            }
-            if (excludeSt && record.getSecuName() != null
-                    && record.getSecuName().toUpperCase().contains("ST"))
-            {
-                continue;
-            }
-            if (hasPrefix(code, prefixes))
-            {
-                continue;
-            }
-            int board = boardOf(record.getUpNum());
-            if (board == 1 || board == 2)
-            {
-                firstSecondCodes.add(code);
-            }
-        }
-        overwriteGroup(firstSecondGroup,
-                "当日首板/二板（剔除 ST、创业板、科创板），每日收盘后更新",
-                new ArrayList<>(firstSecondCodes));
+        appendObservationGroup(newQualified);
 
-        log.info("技术选股分组完成：数据日={}，连续上涨 {} 只，观察池 {} 只（ATR{}回撤>{} 或 {}日不创新高出池），首板二板 {} 只，剔除当日涨停 {} 只（候选 {} 只）",
-                dataDate, consecutiveCodes.size(), observationMembers.size(),
-                observationAtrPeriod, observationDeleteAtr, observationMaxDaysWithoutHigh,
-                firstSecondCodes.size(), todayLimitUpCodes.size(), codes.size());
+        // 跌停反转：最近5个交易日内，任一天 T 满足 T-2 涨停、T-1 跌停、T 跌停
+        List<StockGroupMember> reversalMembers = computeLimitDownReversal(dataDate, byCode, limitUpByDate);
+        overwriteGroupWithTime(limitDownReversalGroup,
+                "最近5个完整交易日内出现过“T-2涨停、T-1跌停、T跌停”；入组5个交易日后删除（第6个交易日起移出）",
+                reversalMembers);
+
+        log.info("技术选股分组完成：数据日={}，连续上涨5日 {} 只，连续上涨10日候选 {} 只，观察池新增 {} 只，跌停反转 {} 只，剔除当日涨停 {} 只（候选 {} 只）",
+                dataDate, fiveDayCodes.size(), tenDayCandidates.size(), newQualified.size(),
+                reversalMembers.size(), todayLimitUpCodes.size(), codes.size());
     }
 
     /**
-     * 观察池全量覆盖：成员与入池时间一起写，入池时间取状态机算出的首次连涨入池日。
+     * 跌停反转：在最近 6 个交易日（入组日 + 5 个完整交易日）内找 T，满足 T-2 涨停、T-1 跌停、T 跌停；
+     * 同一股票取最近一次 T 作为入组日。入组满 5 个交易日后，T 落到窗口外，自动移出。
      */
-    private void overwriteObservationGroup(List<StockGroupMember> members)
+    private List<StockGroupMember> computeLimitDownReversal(LocalDate dataDate,
+                                                           Map<String, List<StockKline>> byCode,
+                                                           Map<LocalDate, Set<String>> limitUpByDate)
     {
-        String remark = String.format("连续上涨入池；ATR%d回撤>%.1f或%d个交易日不创新高出池（每日全量重算）",
-                observationAtrPeriod, observationDeleteAtr, observationMaxDaysWithoutHigh);
-        StockGroup target = findGroup(observationGroup);
-        if (target == null)
+        List<StockGroupMember> members = new ArrayList<>();
+        List<String> dateStrings = stockKlineMapper.selectDistinctTradeDates(
+                dataDate.minusDays(30).toString(), dataDate.toString());
+        if (dateStrings == null || dateStrings.size() < 5)
         {
-            target = new StockGroup();
-            target.setGroupName(observationGroup);
-            target.setRemark(remark);
-            target.setCreateBy("system");
-            // 先建空分组，再按成员各自的入池时间写入
-            stockGroupService.insertGroup(target);
+            return members;
         }
-        else
+        List<LocalDate> tradeDates = new ArrayList<>();
+        for (String value : dateStrings)
         {
-            target.setRemark(remark);
-            target.setUpdateBy("system");
-            // stockCodes=null：只更新分组元数据，成员由下面按时间重建
-            stockGroupService.updateGroup(target);
+            tradeDates.add(LocalDate.parse(value));
         }
-        stockGroupService.replaceRuleGroupStocksWithTime(target.getId(), members);
-        log.info("观察池覆盖 {} 只（入池时间=首次连涨入池日）", members.size());
-    }
+        Map<LocalDate, Integer> tradeDateIndex = new HashMap<>();
+        for (int i = 0; i < tradeDates.size(); i++)
+        {
+            tradeDateIndex.put(tradeDates.get(i), i);
+        }
+        int from = Math.max(0, tradeDates.size() - 6);
 
-    /**
-     * 观察池状态机：连涨入池，ATR20 回撤 > 2 或 20 个交易日不创新高出池。
-     * 无冷却期，出池后再次满足连涨即可重新入池。
-     */
-    private ObservationState runObservationState(String code, List<StockKline> bars,
-                                                 Map<LocalDate, Set<String>> limitUpByDate)
-    {
-        ObservationState st = new ObservationState();
-        int n = bars.size();
-        if (n < observationAtrPeriod)
+        for (Map.Entry<String, List<StockKline>> entry : byCode.entrySet())
         {
-            // ATR20 预热都不够，无法判断
-            return st;
-        }
-        for (int i = 0; i < n; i++)
-        {
-            LocalDate barDate = toLocalDate(bars.get(i));
-            double close = doubleOf(bars.get(i).getClosePrice());
-            if (close <= 0)
+            String code = entry.getKey();
+            List<StockKline> bars = entry.getValue();
+            Map<LocalDate, Integer> barIndex = new HashMap<>();
+            for (int i = 0; i < bars.size(); i++)
+            {
+                barIndex.put(toLocalDate(bars.get(i)), i);
+            }
+            // 停牌/当天无日K的股票不纳入
+            if (!barIndex.containsKey(dataDate))
             {
                 continue;
             }
-            if (!st.inPool)
+            LocalDate matchedDate = null;
+            for (int pos = tradeDates.size() - 1; pos >= from; pos--)
             {
-                // 需要 5 根连涨 + 前收，且 ATR20 预热完成
-                if (i < consecutiveDays || i + 1 < observationAtrPeriod)
+                LocalDate date = tradeDates.get(pos);
+                int ti = tradeDateIndex.get(date);
+                if (ti < 2)
                 {
                     continue;
                 }
-                if (limitUpByDate.getOrDefault(barDate, Collections.emptySet()).contains(code))
+                LocalDate upDate = tradeDates.get(ti - 2);
+                LocalDate down1Date = tradeDates.get(ti - 1);
+                Integer upIdx = barIndex.get(upDate);
+                Integer down1Idx = barIndex.get(down1Date);
+                Integer down2Idx = barIndex.get(date);
+                if (upIdx == null || down1Idx == null || down2Idx == null)
                 {
                     continue;
                 }
-                if (!hasConsecutiveRise(bars, i, consecutiveDays))
+                if (!limitUpByDate.getOrDefault(upDate, Collections.emptySet()).contains(code))
                 {
                     continue;
                 }
-                st.inPool = true;
-                // 入池当天收盘作为阶段高点起点；之后只有收盘更高才抬高
-                st.highPrice = close;
-                st.highIdx = i;
-                st.enterDate = barDate;
+                if (!isLimitDown(bars, down1Idx) || !isLimitDown(bars, down2Idx))
+                {
+                    continue;
+                }
+                matchedDate = date;
+                break;
             }
-            else
+            if (matchedDate != null)
             {
-                if (close > st.highPrice)
-                {
-                    // 创新高：抬高阶段高点，时间止损重新计时
-                    st.highPrice = close;
-                    st.highIdx = i;
-                    continue;
-                }
-                // 时间止损先判：连续 N 日不创新高
-                if (observationMaxDaysWithoutHigh > 0
-                        && i - st.highIdx >= observationMaxDaysWithoutHigh)
-                {
-                    st.inPool = false;
-                    continue;
-                }
-                double atr = atr(bars, i, observationAtrPeriod);
-                double pullback = atr > 0 ? (st.highPrice - close) / atr : 0;
-                if (pullback > observationDeleteAtr)
-                {
-                    st.inPool = false;
-                }
+                members.add(member(code, matchedDate));
             }
         }
-        return st;
+        return members;
     }
 
     /**
-     * 最近 n 个交易日，每天“收阳线 或 收盘价高于昨收”。
+     * 主板 10% 跌停判断：收盘价 <= 昨收 * 0.9 四舍五入到分。
      */
-    private boolean hasConsecutiveRise(List<StockKline> bars, int endIdx, int n)
+    private boolean isLimitDown(List<StockKline> bars, int idx)
     {
-        if (n <= 0 || endIdx < n)
+        if (idx < 1)
         {
             return false;
         }
-        for (int i = endIdx - n + 1; i <= endIdx; i++)
+        double prev = doubleOf(bars.get(idx - 1).getClosePrice());
+        double close = doubleOf(bars.get(idx).getClosePrice());
+        if (prev <= 0 || close <= 0)
         {
-            if (!isRise(bars.get(i), bars.get(i - 1)))
+            return false;
+        }
+        double limitPrice = BigDecimal.valueOf(prev * 0.9)
+                .setScale(2, RoundingMode.HALF_UP).doubleValue();
+        return close <= limitPrice + 0.001;
+    }
+
+    /**
+     * 等待池状态机：5日组入池，入池后先观察5个交易日；
+     * 5日内回调次数>1或单次跌幅>5%提前删除；满5个交易日后才检查10日条件，满足则转入观察池。
+     */
+    private PoolResult runWaitingPool(String code, List<StockKline> bars,
+                                      Map<LocalDate, Set<String>> limitUpByDate)
+    {
+        PoolResult result = new PoolResult();
+        int n = bars.size();
+        if (n <= consecutiveDays)
+        {
+            return result;
+        }
+        boolean waiting = false;
+        int entryIdx = -1;
+        int earlyPullbacks = 0;
+        for (int i = 0; i < n; i++)
+        {
+            if (!waiting)
+            {
+                if (i < consecutiveDays)
+                {
+                    continue;
+                }
+                if (!hasFiveDayRise(bars, i))
+                {
+                    continue;
+                }
+                if (hasLimitUpInWindow(code, bars, i, consecutiveDays, limitUpByDate))
+                {
+                    continue;
+                }
+                waiting = true;
+                entryIdx = i;
+                earlyPullbacks = 0;
+                continue;
+            }
+
+            int age = i - entryIdx;
+            if (age >= 1 && age <= earlyCheckDays)
+            {
+                double change = dailyChange(bars, i);
+                if (change < 0)
+                {
+                    earlyPullbacks++;
+                    if (earlyPullbacks > maxPullbackCount || change < -maxPullbackPct / 100.0)
+                    {
+                        waiting = false;
+                        entryIdx = -1;
+                        continue;
+                    }
+                }
+            }
+
+            if (age >= earlyCheckDays && matchesTenDay(bars, i))
+            {
+                result.qualified = true;
+                result.qualifyDate = toLocalDate(bars.get(i));
+                return result;
+            }
+        }
+        if (waiting && entryIdx >= 0)
+        {
+            result.candidate = true;
+            result.entryDate = toLocalDate(bars.get(entryIdx));
+        }
+        return result;
+    }
+
+    /**
+     * 最近 N 个交易日，每天收盘价严格高于前一日收盘价。
+     */
+    private boolean hasFiveDayRise(List<StockKline> bars, int endIdx)
+    {
+        if (endIdx < consecutiveDays)
+        {
+            return false;
+        }
+        for (int i = endIdx - consecutiveDays + 1; i <= endIdx; i++)
+        {
+            double close = doubleOf(bars.get(i).getClosePrice());
+            double prev = doubleOf(bars.get(i - 1).getClosePrice());
+            if (close <= prev)
             {
                 return false;
             }
@@ -388,56 +458,153 @@ public class StockTechnicalScreenServiceImpl implements IStockTechnicalScreenSer
         return true;
     }
 
-    private boolean isRise(StockKline bar, StockKline prev)
+    /**
+     * 最近 N 个交易日是否有涨停记录。
+     */
+    private boolean hasLimitUpInWindow(String code, List<StockKline> bars, int endIdx,
+                                       int days, Map<LocalDate, Set<String>> limitUpByDate)
     {
-        if (bar.getClosePrice() == null || prev.getClosePrice() == null)
+        for (int i = endIdx - days + 1; i <= endIdx; i++)
         {
-            return false;
+            LocalDate date = toLocalDate(bars.get(i));
+            if (limitUpByDate.getOrDefault(date, Collections.emptySet()).contains(code))
+            {
+                return true;
+            }
         }
-        boolean yang = bar.getOpenPrice() != null
-                && bar.getClosePrice().compareTo(bar.getOpenPrice()) > 0;
-        boolean abovePrev = bar.getClosePrice().compareTo(prev.getClosePrice()) > 0;
-        return yang || abovePrev;
+        return false;
     }
 
     /**
-     * ATR（平均真实波幅），简单平均最近 period 根 TR，含当前 bar。
+     * 最近 tenDayWindow 个交易日：回调次数≤maxPullbackCount，且单次跌幅≤maxPullbackPct。
      */
-    private double atr(List<StockKline> bars, int idx, int period)
+    private boolean matchesTenDay(List<StockKline> bars, int endIdx)
     {
-        int from = Math.max(1, idx - period + 1);
-        double sum = 0;
-        int count = 0;
-        for (int i = from; i <= idx; i++)
+        if (endIdx < tenDayWindow)
         {
-            double high = doubleOf(bars.get(i).getHighPrice());
-            double low = doubleOf(bars.get(i).getLowPrice());
-            double prevClose = doubleOf(bars.get(i - 1).getClosePrice());
-            if (high <= 0 || low <= 0 || prevClose <= 0)
-            {
-                continue;
-            }
-            double tr = Math.max(high - low,
-                    Math.max(Math.abs(high - prevClose), Math.abs(low - prevClose)));
-            sum += tr;
-            count++;
+            return false;
         }
-        return count > 0 ? sum / count : 0;
+        int pullbacks = 0;
+        double worst = 0;
+        for (int i = endIdx - tenDayWindow + 1; i <= endIdx; i++)
+        {
+            double change = dailyChange(bars, i);
+            if (change < 0)
+            {
+                pullbacks++;
+                worst = Math.min(worst, change);
+            }
+        }
+        if (pullbacks > maxPullbackCount)
+        {
+            return false;
+        }
+        return pullbacks == 0 || worst >= -maxPullbackPct / 100.0;
     }
 
-    private double doubleOf(BigDecimal value)
+    private double dailyChange(List<StockKline> bars, int idx)
     {
-        return value == null ? 0 : value.doubleValue();
+        double close = doubleOf(bars.get(idx).getClosePrice());
+        double prev = doubleOf(bars.get(idx - 1).getClosePrice());
+        return prev > 0 ? close / prev - 1 : 0;
     }
 
-    private LocalDate toLocalDate(StockKline kline)
+    /**
+     * 日常运行的 K 线起点：最近 dailyLookbackTradeDays 个交易日，再往前取 1 根前收。
+     */
+    private String dailyStartDate(LocalDate dataDate)
     {
-        return new java.sql.Date(kline.getTradeTime().getTime()).toLocalDate();
+        List<String> dates = stockKlineMapper.selectDistinctTradeDates(
+                dataDate.minusDays(30).toString(), dataDate.toString());
+        if (dates == null || dates.isEmpty())
+        {
+            return dataDate.minusDays(30).toString();
+        }
+        int need = dailyLookbackTradeDays + 1;
+        int index = Math.max(0, dates.size() - need);
+        return dates.get(index);
     }
 
-    private LocalDate toLocalDate(java.util.Date date)
+    private Set<String> loadObservationCodes()
     {
-        return new java.sql.Date(date.getTime()).toLocalDate();
+        Set<String> codes = new LinkedHashSet<>();
+        StockGroup group = findGroup(observationGroup);
+        if (group == null)
+        {
+            return codes;
+        }
+        List<Stock> stocks = stockGroupService.selectStocksByGroupId(group.getId());
+        if (stocks != null)
+        {
+            for (Stock stock : stocks)
+            {
+                if (stock.getStockCode() != null)
+                {
+                    codes.add(stock.getStockCode());
+                }
+            }
+        }
+        return codes;
+    }
+
+    private StockGroupMember member(String code, LocalDate date)
+    {
+        StockGroupMember member = new StockGroupMember();
+        member.setStockCode(code);
+        member.setCreateTime(java.sql.Date.valueOf(date));
+        member.setIsManual(0);
+        return member;
+    }
+
+    /**
+     * 10日候选池：全量替换规则成员，保留手工成员。
+     */
+    private void overwriteGroupWithTime(String name, String remark, List<StockGroupMember> members)
+    {
+        StockGroup target = findGroup(name);
+        if (target == null)
+        {
+            target = new StockGroup();
+            target.setGroupName(name);
+            target.setRemark(remark);
+            target.setCreateBy("system");
+            stockGroupService.insertGroup(target);
+        }
+        else
+        {
+            target.setRemark(remark);
+            target.setUpdateBy("system");
+            stockGroupService.updateGroup(target);
+        }
+        stockGroupService.replaceRuleGroupStocksWithTime(target.getId(), members);
+    }
+
+    /**
+     * 观察池：累积，只追加新合格成员，不删除已有规则/手工成员。
+     */
+    private void appendObservationGroup(List<StockGroupMember> members)
+    {
+        String remark = String.format("从连续上涨10日转入；最近%d日≤%d次回调且单次幅度≤%.1f%%；累积池，手动维护",
+                tenDayWindow, maxPullbackCount, maxPullbackPct);
+        StockGroup target = findGroup(observationGroup);
+        if (target == null)
+        {
+            target = new StockGroup();
+            target.setGroupName(observationGroup);
+            target.setRemark(remark);
+            target.setCreateBy("system");
+            stockGroupService.insertGroup(target);
+        }
+        else
+        {
+            target.setRemark(remark);
+            target.setUpdateBy("system");
+            stockGroupService.updateGroup(target);
+        }
+        if (!members.isEmpty())
+        {
+            stockGroupService.appendGroupStocksWithTime(target.getId(), members);
+        }
     }
 
     private List<String> parseList(String raw)
@@ -468,19 +635,6 @@ public class StockTechnicalScreenServiceImpl implements IStockTechnicalScreenSer
             }
         }
         return false;
-    }
-
-    /**
-     * 解析连板数：空=首板，2天2板=2，6天3板=3。
-     */
-    private int boardOf(String upNum)
-    {
-        if (upNum == null || upNum.trim().isEmpty())
-        {
-            return 1;
-        }
-        Matcher matcher = BOARD_PATTERN.matcher(upNum.trim());
-        return matcher.find() ? Integer.parseInt(matcher.group(1)) : 0;
     }
 
     /**
@@ -527,12 +681,26 @@ public class StockTechnicalScreenServiceImpl implements IStockTechnicalScreenSer
         return null;
     }
 
-    private static class ObservationState
+    private LocalDate toLocalDate(StockKline kline)
     {
-        private boolean inPool;
-        private double highPrice;
-        private int highIdx;
-        /** 本次入池日（出池后重新入池会更新） */
-        private LocalDate enterDate;
+        return new java.sql.Date(kline.getTradeTime().getTime()).toLocalDate();
+    }
+
+    private LocalDate toLocalDate(java.util.Date date)
+    {
+        return new java.sql.Date(date.getTime()).toLocalDate();
+    }
+
+    private double doubleOf(BigDecimal value)
+    {
+        return value == null ? 0 : value.doubleValue();
+    }
+
+    private static class PoolResult
+    {
+        private boolean candidate;
+        private boolean qualified;
+        private LocalDate entryDate;
+        private LocalDate qualifyDate;
     }
 }

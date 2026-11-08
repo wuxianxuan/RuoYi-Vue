@@ -49,7 +49,7 @@ import java.util.stream.Collectors;
 /**
  * 尾盘推荐实现
  *
- * 每个交易日下午 14:45 运行（收盘前），从任务5 的首板二板/连续上涨两个固定分组取候选，
+ * 每个交易日下午 14:45 运行（收盘前），从任务5 的首板二板/连续上涨5日两个固定分组取候选，
  * 拉取当日分时（5分钟）K线：首板二板走回调承接规则，连续上涨走回调低吸规则。
  *
  * 连续上涨（回调低吸，任一不满足直接淘汰）：
@@ -119,7 +119,7 @@ public class StockTailRecommendServiceImpl implements IStockTailRecommendService
     @Value("${stock.tail-recommend.first-second-group:首板二板}")
     private String firstSecondGroup;
 
-    @Value("${stock.tail-recommend.continuous-group:连续上涨}")
+    @Value("${stock.tail-recommend.continuous-group:连续上涨5日}")
     private String continuousGroup;
 
     /** 分时K线类型 */
