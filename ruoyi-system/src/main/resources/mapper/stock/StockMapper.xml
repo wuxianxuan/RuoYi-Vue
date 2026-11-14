@@ -56,6 +56,7 @@
         <where>
             <if test="stockCode != null  and stockCode != ''"> and s.stock_code = #{stockCode}</if>
             <if test="stockName != null  and stockName != ''"> and s.stock_name like concat('%', #{stockName}, '%')</if>
+            <if test="remark != null  and remark != ''"> and s.remark like concat('%', #{remark}, '%')</if>
             <if test="market != null  and market != ''"> and s.market = #{market}</if>
             <if test="groupIds != null and groupIds.length > 0">
                 and EXISTS (
@@ -318,6 +319,21 @@
             #{code}
         </foreach>
     </select>
+
+    <!-- 批量把涨停所属板块写入 stock.remark（板块筛选用） -->
+    <update id="batchUpdateRemark">
+        update stock
+        set remark = case stock_code
+        <foreach collection="list" item="item">
+            when #{item.secuCode} then #{item.plateSecuName}
+        </foreach>
+        end,
+        update_time = sysdate()
+        where stock_code in
+        <foreach collection="list" item="item" open="(" separator="," close=")">
+            #{item.secuCode}
+        </foreach>
+    </update>
 
     <!-- 批量更新最新涨停日期（涨停数据采集后写入，仅向前不回退） -->
     <update id="updateLastLimitUpDate">

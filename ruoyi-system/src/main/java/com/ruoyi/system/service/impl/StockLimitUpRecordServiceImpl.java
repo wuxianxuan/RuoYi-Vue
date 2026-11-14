@@ -24,8 +24,11 @@ import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -39,6 +42,10 @@ public class StockLimitUpRecordServiceImpl implements IStockLimitUpRecordService
 
     @Value("${stock.cls.sign}")
     private String clsSign;
+
+    /** 写入 stock.remark 时要跳过的非板块分类（逗号分隔） */
+    @Value("${stock.limit-up.skip-plates:其他,业绩超预期}")
+    private String skipPlates;
 
     @Resource
     private RestTemplate restTemplate;
@@ -65,6 +72,7 @@ public class StockLimitUpRecordServiceImpl implements IStockLimitUpRecordService
         batchSaveStockLimitUpRecords(records);
         updateStockLastLimitUpDate(records, date);
         updateStockMaxLimitUpBoard(records, date);
+        updateStockSectorRemark(records);
     }
 
     @Override
@@ -200,6 +208,49 @@ public class StockLimitUpRecordServiceImpl implements IStockLimitUpRecordService
             self.saveRecordsAndUpdateStock(records, date);
         }
         return records.size();
+    }
+
+    /** 采集完成后，把当日涨停所属板块写入 stock.remark，供股票基础页按板块筛选 */
+    private void updateStockSectorRemark(List<StockLimitUpRecord> records) {
+        Map<String, String> codePlate = new LinkedHashMap<>();
+        for (StockLimitUpRecord record : records) {
+            String code = record.getSecuCode();
+            String plate = record.getPlateSecuName();
+            if (code == null || code.isEmpty() || plate == null || plate.trim().isEmpty()) {
+                continue;
+            }
+            // 「其他」「业绩超预期」这类不是板块，写进去会污染筛选
+            if (skipPlateSet().contains(plate.trim())) {
+                continue;
+            }
+            codePlate.put(code, plate.trim());
+        }
+        if (codePlate.isEmpty()) {
+            return;
+        }
+        List<StockLimitUpRecord> list = new ArrayList<>();
+        for (Map.Entry<String, String> entry : codePlate.entrySet()) {
+            StockLimitUpRecord item = new StockLimitUpRecord();
+            item.setSecuCode(entry.getKey());
+            item.setPlateSecuName(entry.getValue());
+            list.add(item);
+        }
+        int updated = stockMapper.batchUpdateRemark(list);
+        log.info("更新板块备注 {} 只", updated);
+    }
+
+    /** 解析配置里的跳过分类 */
+    private Set<String> skipPlateSet() {
+        Set<String> set = new HashSet<>();
+        if (skipPlates != null) {
+            for (String s : skipPlates.split(",")) {
+                String v = s.trim();
+                if (!v.isEmpty()) {
+                    set.add(v);
+                }
+            }
+        }
+        return set;
     }
 
     /** 采集完成后，将当日涨停股票的最新涨停日期更新为该交易日（仅向前不回退） */

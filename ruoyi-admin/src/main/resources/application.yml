@@ -217,6 +217,10 @@ stock:
   # 财联社数据源
   cls:
     sign: 6dfce97fbf19527e4957cca0127feafd
+  # 涨停采集
+  limit-up:
+    # 写入 stock.remark 时跳过的非板块分类（逗号分隔）
+    skip-plates: 其他,业绩超预期
   # 技术选股固定分组（同花顺 数据中心→技术选股 的近似口径）
   technical-screen:
     # 扫描市场

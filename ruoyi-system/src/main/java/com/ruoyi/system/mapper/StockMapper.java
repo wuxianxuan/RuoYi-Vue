@@ -77,6 +77,13 @@ public interface StockMapper
     public int updateLastLimitUpDate(@Param("stockCodes") List<String> stockCodes, @Param("tradeDate") Date tradeDate);
 
     /**
+     * 批量把涨停所属板块写入 stock.remark（板块筛选用）
+     *
+     * @param list 至少含 secuCode / plateSecuName
+     */
+    public int batchUpdateRemark(@Param("list") List<com.ruoyi.system.domain.stock.StockLimitUpRecord> list);
+
+    /**
      * 更新单只股票的历史最高连板数及对应交易日（由涨停数据采集任务写入，仅当大于当前值才覆盖）
      *
      * @param stockCode  股票代码
