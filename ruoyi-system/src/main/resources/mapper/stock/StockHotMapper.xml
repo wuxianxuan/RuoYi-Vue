@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.ruoyi.system.mapper.StockHotMapper">
+
+    <select id="selectHotStocks" resultType="StockHotStock">
+        select r.secu_code as stockCode,
+               max(r.secu_name) as stockName,
+               count(*) as upCount,
+               max(r.time) as lastUpTime,
+               max(r.trade_date) as lastUpDate,
+               group_concat(distinct r.plate_secu_name order by r.plate_secu_name separator '、') as plates,
+               max(s.current_price) as currentPrice,
+               max(s.change_rate) as changeRate
+        from stock_limit_up_record r
+        left join stock s on s.stock_code = r.secu_code
+        where r.trade_date &gt;= #{start}
+          and r.trade_date &lt;= #{end}
+        <if test="plateName != null and plateName != ''">
+            and r.plate_secu_name like concat('%', #{plateName}, '%')
+        </if>
+        group by r.secu_code
+        order by upCount desc, lastUpTime desc
+    </select>
+
+    <select id="selectPlateOptions" resultType="java.util.Map">
+        select plate_secu_name as plateName,
+               count(*) as cnt
+        from stock_limit_up_record
+        where trade_date &gt;= #{start}
+          and trade_date &lt;= #{end}
+          and plate_secu_name is not null
+          and plate_secu_name &lt;&gt; ''
+        <if test="keyword != null and keyword != ''">
+            and plate_secu_name like concat('%', #{keyword}, '%')
+        </if>
+        group by plate_secu_name
+        order by cnt desc
+        limit 100
+    </select>
+
+</mapper>
