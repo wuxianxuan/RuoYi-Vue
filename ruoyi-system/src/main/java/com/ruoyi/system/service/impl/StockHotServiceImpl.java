@@ -1,5 +1,6 @@
 package com.ruoyi.system.service.impl;
 
+import com.ruoyi.system.domain.stock.StockHotDay;
 import com.ruoyi.system.domain.stock.StockHotStock;
 import com.ruoyi.system.mapper.StockHotMapper;
 import com.ruoyi.system.service.IStockHotService;
@@ -31,5 +32,11 @@ public class StockHotServiceImpl implements IStockHotService
     public List<Map<String, Object>> selectPlateOptions(String keyword, LocalDate start, LocalDate end)
     {
         return stockHotMapper.selectPlateOptions(keyword, start, end);
+    }
+
+    @Override
+    public List<StockHotDay> selectPlateDaily(LocalDate start, LocalDate end, int limit)
+    {
+        return stockHotMapper.selectPlateDaily(start, end, limit <= 0 ? 40 : limit);
     }
 }

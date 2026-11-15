@@ -1,5 +1,6 @@
 package com.ruoyi.system.mapper;
 
+import com.ruoyi.system.domain.stock.StockHotDay;
 import com.ruoyi.system.domain.stock.StockHotStock;
 import org.apache.ibatis.annotations.Param;
 
@@ -27,4 +28,11 @@ public interface StockHotMapper
     List<Map<String, Object>> selectPlateOptions(@Param("keyword") String keyword,
                                                  @Param("start") LocalDate start,
                                                  @Param("end") LocalDate end);
+
+    /**
+     * 近 N 天涨停家数最多的板块，及其每日涨停家数（甘特图用）
+     */
+    List<StockHotDay> selectPlateDaily(@Param("start") LocalDate start,
+                                       @Param("end") LocalDate end,
+                                       @Param("limit") int limit);
 }

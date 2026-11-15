@@ -67,6 +67,19 @@ public class StockHotController extends BaseController
     }
 
     /**
+     * 板块热度甘特图：近 N 天涨停家数 top 板块的每日涨停家数
+     */
+    @GetMapping("/calendar")
+    public AjaxResult calendar(@RequestParam(required = false) Integer days,
+                               @RequestParam(required = false) Integer limit)
+    {
+        int n = (days == null || days <= 0) ? 30 : days;
+        LocalDate end = LocalDate.now();
+        LocalDate start = end.minusDays(n - 1L);
+        return success(stockHotService.selectPlateDaily(start, end, limit == null ? 40 : limit));
+    }
+
+    /**
      * 导出 TXT：一行一个股票代码（与当前筛选条件一致）
      */
     @Log(title = "涨停热门", businessType = BusinessType.EXPORT)
