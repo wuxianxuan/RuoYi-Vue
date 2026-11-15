@@ -1,7 +1,7 @@
 package com.ruoyi.system.service;
 
 /**
- * 技术选股固定分组维护：连续上涨5日（每日覆盖）、连续上涨10日（候选池）、连续上涨观察池（合格累积池）、跌停反转（5日窗口）。
+ * 技术选股固定分组维护：连续上涨5日（每日覆盖）、连续上涨10日（候选池）、连续上涨观察池（合格累积池）。
  */
 public interface IStockTechnicalScreenService
 {

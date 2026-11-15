@@ -17,7 +17,6 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
-import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -37,7 +36,6 @@ import java.util.Set;
  *     → 入池后先观察5个交易日，5日内回调>1次或单次跌幅>5%提前删除
  *     → 满5个交易日后，最近10个交易日≤1次回调且回调幅度≤5%，才从10日池移入连续上涨观察池
  *   连续上涨观察池（合格池，累积，后续手动维护）
- *   跌停反转（最近5个交易日内 T-2涨停、T-1跌停、T跌停；入组5个交易日后删除）
  *
  * 默认 5 日、10 日窗口、回调阈值 5%，只扫沪深主板并排除 ST 和 300/301/688/689。
  */
@@ -100,9 +98,6 @@ public class StockTechnicalScreenServiceImpl implements IStockTechnicalScreenSer
     /** 入池后多少交易日内执行提前删除检查 */
     @Value("${stock.technical-screen.early-check-days:5}")
     private int earlyCheckDays;
-
-    @Value("${stock.technical-screen.limit-down-reversal-group:跌停反转}")
-    private String limitDownReversalGroup;
 
     @Override
     public void screen()
@@ -259,113 +254,9 @@ public class StockTechnicalScreenServiceImpl implements IStockTechnicalScreenSer
 
         appendObservationGroup(newQualified);
 
-        // 跌停反转：最近5个交易日内，任一天 T 满足 T-2 涨停、T-1 跌停、T 跌停
-        List<StockGroupMember> reversalMembers = computeLimitDownReversal(dataDate, byCode, limitUpByDate);
-        overwriteGroupWithTime(limitDownReversalGroup,
-                "最近5个完整交易日内出现过“T-2涨停、T-1跌停、T跌停”；入组5个交易日后删除（第6个交易日起移出）",
-                reversalMembers);
-
-        log.info("技术选股分组完成：数据日={}，连续上涨5日 {} 只，连续上涨10日候选 {} 只，观察池新增 {} 只，跌停反转 {} 只，剔除当日涨停 {} 只（候选 {} 只）",
+        log.info("技术选股分组完成：数据日={}，连续上涨5日 {} 只，连续上涨10日候选 {} 只，观察池新增 {} 只，剔除当日涨停 {} 只（候选 {} 只）",
                 dataDate, fiveDayCodes.size(), tenDayCandidates.size(), newQualified.size(),
-                reversalMembers.size(), todayLimitUpCodes.size(), codes.size());
-    }
-
-    /**
-     * 跌停反转：在最近 6 个交易日（入组日 + 5 个完整交易日）内找 T，满足 T-2 涨停、T-1 跌停、T 跌停；
-     * 同一股票取最近一次 T 作为入组日。入组满 5 个交易日后，T 落到窗口外，自动移出。
-     */
-    private List<StockGroupMember> computeLimitDownReversal(LocalDate dataDate,
-                                                           Map<String, List<StockKline>> byCode,
-                                                           Map<LocalDate, Set<String>> limitUpByDate)
-    {
-        List<StockGroupMember> members = new ArrayList<>();
-        List<String> dateStrings = stockKlineMapper.selectDistinctTradeDates(
-                dataDate.minusDays(30).toString(), dataDate.toString());
-        if (dateStrings == null || dateStrings.size() < 5)
-        {
-            return members;
-        }
-        List<LocalDate> tradeDates = new ArrayList<>();
-        for (String value : dateStrings)
-        {
-            tradeDates.add(LocalDate.parse(value));
-        }
-        Map<LocalDate, Integer> tradeDateIndex = new HashMap<>();
-        for (int i = 0; i < tradeDates.size(); i++)
-        {
-            tradeDateIndex.put(tradeDates.get(i), i);
-        }
-        int from = Math.max(0, tradeDates.size() - 6);
-
-        for (Map.Entry<String, List<StockKline>> entry : byCode.entrySet())
-        {
-            String code = entry.getKey();
-            List<StockKline> bars = entry.getValue();
-            Map<LocalDate, Integer> barIndex = new HashMap<>();
-            for (int i = 0; i < bars.size(); i++)
-            {
-                barIndex.put(toLocalDate(bars.get(i)), i);
-            }
-            // 停牌/当天无日K的股票不纳入
-            if (!barIndex.containsKey(dataDate))
-            {
-                continue;
-            }
-            LocalDate matchedDate = null;
-            for (int pos = tradeDates.size() - 1; pos >= from; pos--)
-            {
-                LocalDate date = tradeDates.get(pos);
-                int ti = tradeDateIndex.get(date);
-                if (ti < 2)
-                {
-                    continue;
-                }
-                LocalDate upDate = tradeDates.get(ti - 2);
-                LocalDate down1Date = tradeDates.get(ti - 1);
-                Integer upIdx = barIndex.get(upDate);
-                Integer down1Idx = barIndex.get(down1Date);
-                Integer down2Idx = barIndex.get(date);
-                if (upIdx == null || down1Idx == null || down2Idx == null)
-                {
-                    continue;
-                }
-                if (!limitUpByDate.getOrDefault(upDate, Collections.emptySet()).contains(code))
-                {
-                    continue;
-                }
-                if (!isLimitDown(bars, down1Idx) || !isLimitDown(bars, down2Idx))
-                {
-                    continue;
-                }
-                matchedDate = date;
-                break;
-            }
-            if (matchedDate != null)
-            {
-                members.add(member(code, matchedDate));
-            }
-        }
-        return members;
-    }
-
-    /**
-     * 主板 10% 跌停判断：收盘价 <= 昨收 * 0.9 四舍五入到分。
-     */
-    private boolean isLimitDown(List<StockKline> bars, int idx)
-    {
-        if (idx < 1)
-        {
-            return false;
-        }
-        double prev = doubleOf(bars.get(idx - 1).getClosePrice());
-        double close = doubleOf(bars.get(idx).getClosePrice());
-        if (prev <= 0 || close <= 0)
-        {
-            return false;
-        }
-        double limitPrice = BigDecimal.valueOf(prev * 0.9)
-                .setScale(2, RoundingMode.HALF_UP).doubleValue();
-        return close <= limitPrice + 0.001;
+                todayLimitUpCodes.size(), codes.size());
     }
 
     /**

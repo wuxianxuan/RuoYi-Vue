@@ -248,8 +248,6 @@ stock:
     max-pullback-pct: 5.0
     # 入池后多少个交易日内执行提前删除
     early-check-days: 5
-    # 跌停反转：入组日+5个完整交易日内出现 T-2涨停、T-1跌停、T跌停；第6个交易日起移出
-    limit-down-reversal-group: 跌停反转
   # 分时K线增量落库（由 stockKlineSyncTask 在日K同步完成后调用）
   # 默认全市场采集（不确定后续分析用到哪些股票），只写库中尚不存在的 bar
   minute-collect:
