@@ -248,8 +248,6 @@ stock:
     observation-group: 观察池
     # 观察池只保留最近 N 个交易日入池的股票（超过则删除，便于回调后再次入池）
     observation-keep-days: 10
-    # 重复突破：已在观察池的股票再次满足条件，距上次入池/上次突破的最小间隔交易日数
-    reentry-min-interval-days: 10
     # 9天趋势上涨前置（8天窗口，昨日收盘维护，14:30 实时预测用）
     eight-trend-group: 9天趋势上涨前置
     precursor-drop-days: 4          # 8天内允许的下跌天数上限

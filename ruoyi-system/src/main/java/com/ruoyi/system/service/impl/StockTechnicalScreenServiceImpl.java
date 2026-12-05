@@ -7,11 +7,11 @@ import com.ruoyi.system.domain.stock.StockGroupMember;
 import com.ruoyi.system.domain.stock.StockKline;
 import com.ruoyi.system.domain.stock.StockLimitUpRecord;
 import com.ruoyi.system.domain.stock.StockQuoteSnapshot;
-import com.ruoyi.system.domain.stock.StockReentryRecord;
+import com.ruoyi.system.domain.stock.StockSignalRecord;
 import com.ruoyi.system.mapper.StockKlineMapper;
 import com.ruoyi.system.mapper.StockLimitUpRecordMapper;
 import com.ruoyi.system.mapper.StockMapper;
-import com.ruoyi.system.mapper.StockReentryRecordMapper;
+import com.ruoyi.system.mapper.StockSignalRecordMapper;
 import com.ruoyi.system.service.IStockGroupService;
 import com.ruoyi.system.service.IMailNotifyService;
 import com.ruoyi.system.service.IStockLimitUpRecordService;
@@ -70,11 +70,7 @@ public class StockTechnicalScreenServiceImpl implements IStockTechnicalScreenSer
     private IStockLimitUpRecordService stockLimitUpRecordService;
 
     @Autowired
-    private StockReentryRecordMapper stockReentryRecordMapper;
-
-    /** 重复突破最小间隔交易日数 */
-    @Value("${stock.technical-screen.reentry-min-interval-days:10}")
-    private int reentryMinIntervalDays;
+    private StockSignalRecordMapper stockSignalRecordMapper;
 
     /** 观察池只保留最近 N 个交易日入池的股票 */
     @Value("${stock.technical-screen.observation-keep-days:10}")
@@ -537,11 +533,12 @@ public class StockTechnicalScreenServiceImpl implements IStockTechnicalScreenSer
         // 观察池：累积「连涨9天突破 + 9天趋势上涨」的合格股票（手动维护增删）
         List<StockGroupMember> qualified = new ArrayList<>(breakoutMembers);
         qualified.addAll(trendMembers);
-        // 重复突破记录：用「清理前」的观察池判断（已在观察池、且距上次入池/上次突破 ≥ N 交易日）
-        recordReentries(qualified, dataDate);
 
         // 观察池只保留最近 N 个交易日入池的股票（超过删除，使其回调后能再次入池）
         cleanupObservationPool(dataDate);
+
+        // 记录信号日：合格且不在观察池(清理后)的，即某次回调后首次满足条件
+        recordSignalDays(qualified, dataDate);
 
         // 追加合格股票（首次入池，或回调后再次入池）
         appendObservationGroup(qualified);
@@ -551,96 +548,50 @@ public class StockTechnicalScreenServiceImpl implements IStockTechnicalScreenSer
     }
 
     /**
-     * 记录重复突破：已在观察池的合格股票，距「首次入池日或最近一次重复突破日」≥ N 个交易日，插入一条记录。
+     * 记录信号日：合格股票中「不在观察池」的，即某次回调后首次满足条件，记一条信号日。
+     * 观察池已滚动清理（只保留最近 N 交易日），因此「不在观察池」即代表距上次信号 ≥ N 交易日。
      */
-    private void recordReentries(List<StockGroupMember> qualified, LocalDate dataDate)
+    private void recordSignalDays(List<StockGroupMember> qualified, LocalDate dataDate)
     {
         if (qualified == null || qualified.isEmpty())
         {
             return;
         }
-        Set<String> qualifiedCodes = new LinkedHashSet<>();
-        for (StockGroupMember m : qualified)
-        {
-            if (m.getStockCode() != null)
-            {
-                qualifiedCodes.add(m.getStockCode());
-            }
-        }
-
-        // 观察池成员 code -> 首次入池日
-        Map<String, LocalDate> obsEntryDate = new HashMap<>();
         StockGroup obs = findGroup(observationGroup);
-        if (obs != null)
+        if (obs == null)
         {
-            List<Stock> obsStocks = stockGroupService.selectStocksByGroupId(obs.getId());
-            if (obsStocks != null)
+            return;
+        }
+        Set<String> obsCodes = new LinkedHashSet<>();
+        List<Stock> obsStocks = stockGroupService.selectStocksByGroupId(obs.getId());
+        if (obsStocks != null)
+        {
+            for (Stock s : obsStocks)
             {
-                for (Stock s : obsStocks)
+                if (s.getStockCode() != null)
                 {
-                    if (s.getStockCode() != null && s.getGroupCreateTime() != null)
-                    {
-                        obsEntryDate.put(s.getStockCode(), toLocalDate(s.getGroupCreateTime()));
-                    }
+                    obsCodes.add(s.getStockCode());
                 }
             }
         }
-
-        // 重复突破记录 code -> 最近一次突破日
-        Map<String, LocalDate> lastReentry = new HashMap<>();
-        List<String> obsCodes = new ArrayList<>(obsEntryDate.keySet());
-        if (!obsCodes.isEmpty())
-        {
-            List<StockReentryRecord> records = stockReentryRecordMapper.selectLatestByCodes(obsCodes);
-            if (records != null)
-            {
-                for (StockReentryRecord r : records)
-                {
-                    if (r.getStockCode() != null && r.getEntryDate() != null)
-                    {
-                        lastReentry.put(r.getStockCode(), r.getEntryDate());
-                    }
-                }
-            }
-        }
-
-        // 交易日序列，用于算间隔
-        List<String> td = stockKlineMapper.selectDistinctTradeDates(
-                dataDate.minusDays(reentryMinIntervalDays * 3L).toString(), dataDate.toString());
-        Map<LocalDate, Integer> tradeIdx = new HashMap<>();
-        if (td != null)
-        {
-            for (int i = 0; i < td.size(); i++)
-            {
-                tradeIdx.put(LocalDate.parse(td.get(i)), i);
-            }
-        }
-        int dataIdx = tradeIdx.getOrDefault(dataDate, Integer.MAX_VALUE);
 
         int saved = 0;
-        for (String code : qualifiedCodes)
+        for (StockGroupMember m : qualified)
         {
-            if (!obsEntryDate.containsKey(code))
+            String code = m.getStockCode();
+            if (code == null || obsCodes.contains(code))
             {
-                continue; // 首次入池，不是重复突破
+                continue;
             }
-            LocalDate first = obsEntryDate.get(code);
-            LocalDate last = lastReentry.get(code);
-            LocalDate lastDate = (last != null && last.isAfter(first)) ? last : first;
-            int lastIdx = tradeIdx.getOrDefault(lastDate, -1);
-            boolean intervalOk = lastIdx < 0 || (dataIdx - lastIdx) >= reentryMinIntervalDays;
-            if (intervalOk)
-            {
-                StockReentryRecord record = new StockReentryRecord();
-                record.setStockCode(code);
-                record.setEntryDate(dataDate);
-                stockReentryRecordMapper.insertStockReentryRecord(record);
-                saved++;
-            }
+            StockSignalRecord record = new StockSignalRecord();
+            record.setStockCode(code);
+            record.setEntryDate(dataDate);
+            stockSignalRecordMapper.insertStockSignalRecord(record);
+            saved++;
         }
         if (saved > 0)
         {
-            log.info("重复突破记录：新增 {} 条", saved);
+            log.info("信号日记录：新增 {} 条", saved);
         }
     }
 
