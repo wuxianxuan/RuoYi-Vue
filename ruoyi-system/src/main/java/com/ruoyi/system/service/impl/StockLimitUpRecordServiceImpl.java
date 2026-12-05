@@ -127,7 +127,11 @@ public class StockLimitUpRecordServiceImpl implements IStockLimitUpRecordService
      * @param date 交易日期 yyyyMMdd
      * @return 保存的记录数
      */
-    private int processDate(String date) {
+    /**
+     * 拉取并解析单个日期的财联社涨停分析数据（不落库）。
+     */
+    private List<StockLimitUpRecord> fetchDate(String date)
+    {
         String url = String.format("%s?up_limit=1&date=%s&sign=%s", CLS_API_BASE, date, clsSign);
 
         StockResult response;
@@ -141,25 +145,25 @@ public class StockLimitUpRecordServiceImpl implements IStockLimitUpRecordService
             response = responseEntity.getBody();
         } catch (RestClientException e) {
             log.error("调用财联社API失败，日期: {}", date, e);
-            return 0;
+            return new ArrayList<>();
         }
 
         if (response == null || response.getCode() != 200) {
             log.warn("财联社API返回异常，日期: {}, 状态: {}", date,
                 response != null ? response.getCode() : "null");
-            return 0;
+            return new ArrayList<>();
         }
 
         StockData data = response.getData();
         if (data == null) {
             log.warn("财联社API返回数据为空，日期: {}", date);
-            return 0;
+            return new ArrayList<>();
         }
 
         List<PlateStock> plateStocks = data.getPlate_stock();
         if (plateStocks == null || plateStocks.isEmpty()) {
             log.warn("当日无板块涨停数据，日期: {}", date);
-            return 0;
+            return new ArrayList<>();
         }
 
         List<StockLimitUpRecord> records = new ArrayList<>();
@@ -204,10 +208,26 @@ public class StockLimitUpRecordServiceImpl implements IStockLimitUpRecordService
             }
         }
 
-        if (!records.isEmpty()) {
+        return records;
+    }
+
+    /**
+     * 处理单个日期的涨停分析数据（拉取 + 入库）。
+     */
+    private int processDate(String date)
+    {
+        List<StockLimitUpRecord> records = fetchDate(date);
+        if (!records.isEmpty())
+        {
             self.saveRecordsAndUpdateStock(records, date);
         }
         return records.size();
+    }
+
+    @Override
+    public List<StockLimitUpRecord> fetchLimitUpRecords(String date)
+    {
+        return fetchDate(date);
     }
 
     /** 采集完成后，把当日涨停所属板块写入 stock.remark，供股票基础页按板块筛选 */

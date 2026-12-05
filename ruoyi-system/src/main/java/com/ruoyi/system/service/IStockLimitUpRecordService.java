@@ -24,4 +24,10 @@ public interface IStockLimitUpRecordService {
      * @return 处理结果摘要
      */
     String syncLimitUpData(StockLimitUpRequest request);
+
+    /**
+     * 拉取指定日期（yyyyMMdd）的财联社涨停数据，仅解析、不落库。
+     * 供 14:30 实时预测在盘中获取当天涨停家数使用。
+     */
+    List<StockLimitUpRecord> fetchLimitUpRecords(String date);
 }

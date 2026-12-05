@@ -68,13 +68,16 @@ public class StockHotController extends BaseController
 
     /**
      * 板块热度甘特图：近 N 天涨停家数 top 板块的每日涨停家数
+     *
+     * @param endDate 参照日（可选，默认今天）；窗口为 [endDate - (days-1), endDate]
      */
     @GetMapping("/calendar")
     public AjaxResult calendar(@RequestParam(required = false) Integer days,
-                               @RequestParam(required = false) Integer limit)
+                               @RequestParam(required = false) Integer limit,
+                               @RequestParam(required = false) String endDate)
     {
         int n = (days == null || days <= 0) ? 30 : days;
-        LocalDate end = LocalDate.now();
+        LocalDate end = parseDate(endDate, LocalDate.now());
         LocalDate start = end.minusDays(n - 1L);
         return success(stockHotService.selectPlateDaily(start, end, limit == null ? 40 : limit));
     }
@@ -105,6 +108,17 @@ public class StockHotController extends BaseController
         response.setContentType("text/plain;charset=utf-8");
         response.setHeader("Content-Disposition", "attachment; filename=hot_stocks.txt");
         response.getWriter().write(sb.toString());
+    }
+
+    /**
+     * 生成板块分组：取该板块股票，筛选参照日最近6个交易日趋势上涨的，写入同名分组
+     */
+    @Log(title = "涨停热门-生成板块分组", businessType = BusinessType.INSERT)
+    @PostMapping("/createPlateGroup")
+    public AjaxResult createPlateGroup(@RequestParam String plateName,
+                                       @RequestParam String refDate)
+    {
+        return success(stockHotService.createPlateGroup(plateName, refDate));
     }
 
     private LocalDate parseDate(String text, LocalDate fallback)

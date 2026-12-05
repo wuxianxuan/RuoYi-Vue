@@ -28,7 +28,7 @@ public class StockRiskController extends BaseController
      * 某分组最近一次排雷结果
      */
     @GetMapping("/latest")
-    public AjaxResult latest(@RequestParam(defaultValue = "连续上涨观察池") String groupName)
+    public AjaxResult latest(@RequestParam(defaultValue = "预购股") String groupName)
     {
         return success(stockRiskCheckService.selectLatest(groupName));
     }
@@ -37,7 +37,7 @@ public class StockRiskController extends BaseController
      * 周度复盘：与上周相比的新增/解除 + 近失名单
      */
     @GetMapping("/review")
-    public AjaxResult review(@RequestParam(defaultValue = "连续上涨观察池") String groupName)
+    public AjaxResult review(@RequestParam(defaultValue = "预购股") String groupName)
     {
         return success(stockRiskCheckService.review(groupName));
     }
@@ -47,7 +47,7 @@ public class StockRiskController extends BaseController
      */
     @Log(title = "持仓排雷", businessType = BusinessType.OTHER)
     @PostMapping("/run")
-    public AjaxResult run(@RequestParam(defaultValue = "连续上涨观察池") String groupName)
+    public AjaxResult run(@RequestParam(defaultValue = "预购股") String groupName)
     {
         int count = stockRiskCheckService.check(groupName, java.time.LocalDate.now());
         return success("已检查 " + count + " 只");

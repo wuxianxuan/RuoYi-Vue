@@ -130,6 +130,24 @@ public class StockGroupServiceImpl implements IStockGroupService
 
     @Override
     @Transactional
+    public int replaceAllGroupStocksWithTime(Long groupId, List<StockGroupMember> members)
+    {
+        // 清空所有成员（含手工），再写入规则成员
+        stockGroupMapper.deleteGroupStocksByGroupId(groupId);
+        if (members != null && !members.isEmpty())
+        {
+            for (StockGroupMember member : members)
+            {
+                member.setIsManual(0);
+            }
+            stockGroupMapper.insertGroupStocksWithTime(groupId, members);
+        }
+        stockGroupMapper.touchGroup(groupId);
+        return members == null ? 0 : members.size();
+    }
+
+    @Override
+    @Transactional
     public Map<String, Object> importGroupStocks(Long groupId, String[] stockCodes)
     {
         if (stockCodes == null || stockCodes.length == 0)

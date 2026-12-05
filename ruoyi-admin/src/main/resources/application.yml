@@ -189,7 +189,7 @@ stock:
   # 3-5 天持仓排雷（任务11）
   risk:
     # 默认检查的分组
-    group: 连续上涨观察池
+    group: 预购股
     # 核心窗口：未来 N 个交易日
     window-days: 5
     # 公告回看天数
@@ -221,7 +221,7 @@ stock:
   limit-up:
     # 写入 stock.remark 时跳过的非板块分类（逗号分隔）
     skip-plates: 其他,业绩超预期
-  # 技术选股固定分组（同花顺 数据中心→技术选股 的近似口径）
+  # 技术选股固定分组（任务5：连涨9天突破 + 9天趋势上涨）
   technical-screen:
     # 扫描市场
     markets: SH,SZ
@@ -229,25 +229,48 @@ stock:
     exclude-st: true
     # 排除的代码前缀：创业板、科创板
     exclude-code-prefixes: 300,301,688,689
-    # 连续上涨5日：最近 N 个交易日每天收盘>前收，近 N 日有涨停记录剔除；每日全量覆盖
-    consecutive-days: 5
-    consecutive5-group: 连续上涨5日
-    # 连续上涨10日：5日组入池的候选池（累积），合格后移入观察池
-    consecutive10-group: 连续上涨10日
-    # 连续上涨观察池：合格池（累积，手动维护）
-    observation-group: 连续上涨观察池
+    # 连涨8天突破（购入推荐，次日冲高获利）
+    eight-consecutive-days: 8
+    eight-breakout-group: 连涨8天突破
+    # 连涨9天突破：连续上涨天数
+    nine-consecutive-days: 9
+    # 连涨9天突破：突破前 N 日最高价
+    breakout-lookback-days: 20
+    nine-breakout-group: 连涨9天突破
+    # 9天趋势上涨：观察窗口交易日数
+    trend-window-days: 9
+    # 9天趋势上涨：累计涨幅阈值(%)
+    trend-gain-threshold: 15.0
+    # 9天趋势上涨：单日最大跌幅阈值(%)
+    trend-drop-threshold: 5.0
+    nine-trend-group: 9天趋势上涨
+    # 观察池：连涨9天突破 + 9天趋势上涨 合格股票累积池，手动维护
+    observation-group: 观察池
+    # 观察池只保留最近 N 个交易日入池的股票（超过则删除，便于回调后再次入池）
+    observation-keep-days: 10
+    # 重复突破：已在观察池的股票再次满足条件，距上次入池/上次突破的最小间隔交易日数
+    reentry-min-interval-days: 10
+    # 9天趋势上涨前置（8天窗口，昨日收盘维护，14:30 实时预测用）
+    eight-trend-group: 9天趋势上涨前置
+    precursor-drop-days: 4          # 8天内允许的下跌天数上限
+    precursor-gain-threshold: 10.0  # 8日累计涨幅阈值(%)
+    precursor-drop-threshold: 5.0   # 单日最大跌幅阈值(%)
     # 回测/补数据才用的全量回看日历天数
     observation-lookback-days: 90
-    # 日常运行最多加载的交易日数（另加 1 根前收，用于 10 日涨跌幅）
-    daily-lookback-trade-days: 10
-    # 10 日窗口
-    ten-day-window: 10
-    # 10 日窗口内允许的回调次数
-    max-pullback-count: 1
-    # 单次回调幅度上限(%)
-    max-pullback-pct: 5.0
-    # 入池后多少个交易日内执行提前删除
-    early-check-days: 5
+  # 9天趋势上涨 14:30 实时预测（候选推送）
+  nine-trend-predict:
+    # 当天实时涨幅上限(%)，达到该值视为涨停，不推送
+    day-change-upper-threshold: 9.8
+    # 邮件主题
+    subject: 9天趋势上涨候选
+  # 涨停热门-生成板块分组：趋势判断
+  hot:
+    # 观察窗口交易日数（含参照日）
+    trend-days: 6
+    # 累计涨幅阈值(%)：窗口内累计涨幅 >= 该值才算趋势上涨
+    trend-gain-threshold: 10.0
+    # 单日最大跌幅阈值(%)：窗口内单日跌幅不超过该值
+    trend-drop-threshold: 3.0
   # 分时K线增量落库（由 stockKlineSyncTask 在日K同步完成后调用）
   # 默认全市场采集（不确定后续分析用到哪些股票），只写库中尚不存在的 bar
   minute-collect:

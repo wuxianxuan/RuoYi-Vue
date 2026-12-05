@@ -61,5 +61,17 @@
         group by r.plate_secu_name, r.trade_date
         order by r.plate_secu_name, r.trade_date
     </select>
+    <select id="selectCodesByPlate" resultType="java.lang.String">
+        select distinct r.secu_code
+        from stock_limit_up_record r
+        inner join stock s on s.stock_code = r.secu_code
+        where r.plate_secu_name = #{plateName}
+          and s.market in ('SH','SZ')
+          and r.secu_code not like '300%'
+          and r.secu_code not like '301%'
+          and r.secu_code not like '688%'
+          and r.secu_code not like '689%'
+          and upper(s.stock_name) not like '%ST%'
+    </select>
 
 </mapper>

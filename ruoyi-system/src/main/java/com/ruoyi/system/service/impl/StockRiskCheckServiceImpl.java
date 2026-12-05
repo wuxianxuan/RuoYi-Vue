@@ -58,7 +58,7 @@ public class StockRiskCheckServiceImpl implements IStockRiskCheckService
 
     private final ObjectMapper objectMapper = new ObjectMapper();
 
-    @Value("${stock.risk.group:连续上涨观察池}")
+    @Value("${stock.risk.group:预购股}")
     private String defaultGroup;
 
     @Value("${stock.risk.window-days:5}")

@@ -33,6 +33,11 @@ public interface IStockGroupService {
     public int replaceRuleGroupStocksWithTime(Long groupId, List<StockGroupMember> members);
 
     /**
+     * 全量替换分组的所有成员（含手工成员）：先清空再写入。快照类分组每日覆盖用。
+     */
+    public int replaceAllGroupStocksWithTime(Long groupId, List<StockGroupMember> members);
+
+    /**
      * 追加规则成员（INSERT IGNORE），保留已有成员与手工成员；观察池累积用。
      */
     public int appendGroupStocksWithTime(Long groupId, List<StockGroupMember> members);

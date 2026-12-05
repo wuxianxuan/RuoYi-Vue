@@ -35,4 +35,9 @@ public interface StockHotMapper
     List<StockHotDay> selectPlateDaily(@Param("start") LocalDate start,
                                        @Param("end") LocalDate end,
                                        @Param("limit") int limit);
+
+    /**
+     * 某板块下的股票代码（去重）
+     */
+    List<String> selectCodesByPlate(@Param("plateName") String plateName);
 }

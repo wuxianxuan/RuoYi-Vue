@@ -71,4 +71,15 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         order by trade_date asc
     </select>
 
+    <select id="selectPlatesByCodes" resultType="java.util.Map">
+        select distinct secu_code as secuCode, plate_secu_name as plateName
+        from stock_limit_up_record
+        where secu_code in
+        <foreach collection="codes" item="c" open="(" separator="," close=")">
+            #{c}
+        </foreach>
+          and plate_secu_name is not null
+          and plate_secu_name &lt;&gt; ''
+    </select>
+
 </mapper>

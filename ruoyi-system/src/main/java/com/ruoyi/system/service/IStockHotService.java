@@ -28,4 +28,11 @@ public interface IStockHotService
      * 近 N 天涨停家数 top 板块的每日涨停家数（甘特图）
      */
     List<StockHotDay> selectPlateDaily(LocalDate start, LocalDate end, int limit);
+
+    /**
+     * 生成板块分组：取该板块的股票，筛选「参照日最近6个交易日趋势上涨」的个股，写入同名分组。
+     *
+     * @return 纳入分组的股票数
+     */
+    int createPlateGroup(String plateName, String refDate);
 }

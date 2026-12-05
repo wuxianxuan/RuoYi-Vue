@@ -41,7 +41,7 @@ def load(cur, group, date):
 
 
 def main():
-    group = sys.argv[1] if len(sys.argv) > 1 else "连续上涨观察池"
+    group = sys.argv[1] if len(sys.argv) > 1 else "预购股"
     host, port, db, user, pwd = db_config()
     conn = pymysql.connect(host=host, port=port, user=user, password=pwd, database=db, charset="utf8mb4")
     cur = conn.cursor(pymysql.cursors.DictCursor)
@@ -87,7 +87,7 @@ def main():
 
     new.sort(key=lambda r: (r["risk_level"] != "A", r["stock_code"]))
     print(f"## 排雷复盘 {latest}" + (f"（对比 {base}）" if base else "（首次，无对比基准）"))
-    print(f"观察池 {len(cur_rows)} 只：A {a} / B {b} / 通过 {p}")
+    print(f"{group} {len(cur_rows)} 只：A {a} / B {b} / 通过 {p}")
     print()
     print(f"### 新增 {len(new)}")
     for r in new:
