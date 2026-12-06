@@ -269,28 +269,23 @@ public class StockTechnicalScreenServiceImpl implements IStockTechnicalScreenSer
             log.error("14:30预测：实时行情获取失败", e);
         }
 
-        // 板块今日环比：盘中涨停家数 vs 昨日涨停家数；发酵(今日>昨日)的板块次日冲高概率低，剔除
-        Map<String, Integer> yesterdayPlateCnt = new HashMap<>();
-        Map<String, Integer> todayPlateCnt = new HashMap<>();
+        // 板块热度：信号日盘中涨停数据 → 每板块 最大连板 + 涨停数量，用于邮件排序
+        Map<String, Integer> plateMaxBoard = new HashMap<>();
+        Map<String, Integer> plateCnt = new HashMap<>();
         Map<String, Set<String>> platesOf = new HashMap<>();
         try
         {
-            List<StockLimitUpRecord> yRecords = stockLimitUpRecordMapper.selectByTradeDate(lastClosed.toString());
-            for (StockLimitUpRecord r : yRecords)
-            {
-                if (r.getPlateSecuName() != null && !r.getPlateSecuName().isEmpty())
-                {
-                    yesterdayPlateCnt.merge(r.getPlateSecuName(), 1, Integer::sum);
-                }
-            }
             String todayStr = LocalDate.now().format(DateTimeFormatter.ofPattern("yyyyMMdd"));
             List<StockLimitUpRecord> tRecords = stockLimitUpRecordService.fetchLimitUpRecords(todayStr);
             for (StockLimitUpRecord r : tRecords)
             {
-                if (r.getPlateSecuName() != null && !r.getPlateSecuName().isEmpty())
+                String plate = r.getPlateSecuName();
+                if (plate == null || plate.isEmpty())
                 {
-                    todayPlateCnt.merge(r.getPlateSecuName(), 1, Integer::sum);
+                    continue;
                 }
+                plateCnt.merge(plate, 1, Integer::sum);
+                plateMaxBoard.merge(plate, parseBoardCount(r.getUpNum()), Integer::max);
             }
             List<Map<String, Object>> plateRows = stockLimitUpRecordMapper.selectPlatesByCodes(codes);
             for (Map<String, Object> row : plateRows)
@@ -305,10 +300,10 @@ public class StockTechnicalScreenServiceImpl implements IStockTechnicalScreenSer
         }
         catch (Exception e)
         {
-            log.error("14:30预测：板块环比获取失败", e);
+            log.error("14:30预测：板块热度获取失败", e);
         }
 
-        // 用实时价当第9天收盘满足9天四条件 + 非涨停 + 板块今日不发酵，按当天涨幅降序
+        // 用实时价当第9天收盘满足9天四条件 + 非涨停 + 首次信号，按板块最大连板/涨停数量排序
         double dayChangeUpperThreshold = predictDayChangeUpperThreshold / 100.0;
         List<Object[]> ranked = new ArrayList<>();
         for (Stock s : members)
@@ -331,24 +326,25 @@ public class StockTechnicalScreenServiceImpl implements IStockTechnicalScreenSer
             {
                 continue;  // 已在观察池，非首次信号
             }
-            // 板块今日发酵（今日涨停家数 > 昨日）剔除
-            boolean plateHeating = false;
-            for (String plate : platesOf.getOrDefault(code, Collections.emptySet()))
-            {
-                if (todayPlateCnt.getOrDefault(plate, 0) > yesterdayPlateCnt.getOrDefault(plate, 0))
-                {
-                    plateHeating = true;
-                    break;
-                }
-            }
-            if (plateHeating)
-            {
-                continue;
-            }
             if (matchesNineTrendWithPrice(closes, curPrice))
             {
                 double gain = curPrice / closes[0] - 1;
-                ranked.add(new Object[]{code, nameMap.getOrDefault(code, ""), dayChange, gain});
+                // 找所属板块里「最大连板最高、其次涨停数量最多」的板块
+                String bestPlate = "";
+                int bestBoard = 0;
+                int bestCnt = 0;
+                for (String plate : platesOf.getOrDefault(code, Collections.emptySet()))
+                {
+                    int board = plateMaxBoard.getOrDefault(plate, 0);
+                    int cnt = plateCnt.getOrDefault(plate, 0);
+                    if (board > bestBoard || (board == bestBoard && cnt > bestCnt))
+                    {
+                        bestBoard = board;
+                        bestCnt = cnt;
+                        bestPlate = plate;
+                    }
+                }
+                ranked.add(new Object[]{code, nameMap.getOrDefault(code, ""), dayChange, gain, bestBoard, bestCnt, bestPlate});
             }
         }
         if (ranked.isEmpty())
@@ -356,23 +352,63 @@ public class StockTechnicalScreenServiceImpl implements IStockTechnicalScreenSer
             log.info("14:30预测：前置组 {} 只中无符合条件的股票", members.size());
             return;
         }
-        // 按9日累计涨幅降序（仅展示顺序，非过滤）
-        ranked.sort((a, b) -> Double.compare((Double) b[3], (Double) a[3]));
+        // 排序：板块最大连板(降序) → 板块涨停数量(降序) → 9日累计(降序)
+        ranked.sort((a, b) -> {
+            int b1 = (Integer) a[4], b2 = (Integer) b[4];
+            if (b1 != b2) return Integer.compare(b2, b1);
+            int c1 = (Integer) a[5], c2 = (Integer) b[5];
+            if (c1 != c2) return Integer.compare(c2, c1);
+            return Double.compare((Double) b[3], (Double) a[3]);
+        });
 
         StringBuilder sb = new StringBuilder();
         sb.append("9天趋势上涨首次信号（14:30 实时预测，数据截至 ").append(lastClosed).append("），共 ")
-                .append(ranked.size()).append(" 只：\n\n");
+                .append(ranked.size()).append(" 只，按板块最大连板/涨停数量排序：\n\n");
         for (Object[] row : ranked)
         {
             double dayChange = (Double) row[2];
             double gain = (Double) row[3];
+            int board = (Integer) row[4];
+            int cnt = (Integer) row[5];
+            String plate = (String) row[6];
             sb.append(row[0]).append(" ").append(row[1])
                     .append("  当天 ").append(String.format("%.2f%%", dayChange * 100))
-                    .append("  9日累计 ").append(String.format("%.2f%%", gain * 100)).append("\n");
+                    .append("  9日累计 ").append(String.format("%.2f%%", gain * 100))
+                    .append("  [").append(plate == null || plate.isEmpty() ? "无板块" : plate)
+                    .append(" 最大").append(board).append("板 涨停").append(cnt).append("只]\n");
         }
-        sb.append("\n条件：前置组 + 9天趋势上涨四条件(实时价当第9天收盘) + 非涨停 + 板块今日不发酵 + 首次信号(不在观察池)");
+        sb.append("\n条件：前置组 + 9天趋势上涨四条件(实时价当第9天收盘) + 非涨停 + 首次信号(不在观察池)");
         mailNotifyService.send(predictSubject + " " + lastClosed, sb.toString());
         log.info("14:30预测：前置组 {} 只，首次信号候选 {} 只", members.size(), ranked.size());
+    }
+
+    /**
+     * 解析财联社 up_num（如 "5天4板"、"3天3板"）里的连板数；空 = 首板 = 1。
+     */
+    private int parseBoardCount(String upNum)
+    {
+        if (upNum == null || upNum.trim().isEmpty())
+        {
+            return 1;
+        }
+        int idx = upNum.lastIndexOf('板');
+        if (idx <= 0)
+        {
+            return 1;
+        }
+        int start = idx - 1;
+        while (start >= 0 && Character.isDigit(upNum.charAt(start)))
+        {
+            start--;
+        }
+        try
+        {
+            return Integer.parseInt(upNum.substring(start + 1, idx));
+        }
+        catch (NumberFormatException e)
+        {
+            return 1;
+        }
     }
 
     /**
