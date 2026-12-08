@@ -6,6 +6,7 @@ import com.ruoyi.system.domain.stock.StockPlateGain;
 import com.ruoyi.system.domain.stock.StockQuoteSnapshot;
 import com.ruoyi.system.domain.stock.StockSelectedPlate;
 import com.ruoyi.system.mapper.StockPlateMonitorMapper;
+import com.ruoyi.system.service.IMailNotifyService;
 import com.ruoyi.system.service.IStockHotService;
 import com.ruoyi.system.service.IStockPlateMonitorService;
 import jakarta.annotation.Resource;
@@ -43,6 +44,9 @@ public class StockPlateMonitorServiceImpl implements IStockPlateMonitorService
 
     @Resource
     private TencentQuoteDataSource quoteDataSource;
+
+    @Resource
+    private IMailNotifyService mailNotifyService;
 
     @Override
     public List<Map<String, Object>> selectPlateOptions(String keyword)
@@ -116,6 +120,7 @@ public class StockPlateMonitorServiceImpl implements IStockPlateMonitorService
             plateStocks.computeIfAbsent(plate.toString(), k -> new ArrayList<>()).add(s);
         }
 
+        List<StockPlateGain> gains = new ArrayList<>();
         for (StockSelectedPlate sp : selected)
         {
             StockPlateGain gain = new StockPlateGain();
@@ -143,8 +148,58 @@ public class StockPlateMonitorServiceImpl implements IStockPlateMonitorService
                 gain.setGain(n > 0 ? sum.divide(BigDecimal.valueOf(n), 2, RoundingMode.HALF_UP) : null);
             }
             stockPlateMonitorMapper.insertPlateGain(gain);
+            gains.add(gain);
         }
         log.info("板块涨幅计算完成：{} 个板块", selected.size());
+
+        sendGainEmail(gains);
+    }
+
+    /**
+     * 把板块涨幅结果按涨幅降序发邮件。
+     */
+    private void sendGainEmail(List<StockPlateGain> gains)
+    {
+        if (gains == null || gains.isEmpty())
+        {
+            return;
+        }
+        gains.sort((a, b) -> {
+            BigDecimal ga = a.getGain();
+            BigDecimal gb = b.getGain();
+            if (ga == null && gb == null)
+            {
+                return 0;
+            }
+            if (ga == null)
+            {
+                return 1;
+            }
+            if (gb == null)
+            {
+                return -1;
+            }
+            return gb.compareTo(ga);
+        });
+
+        StringBuilder sb = new StringBuilder();
+        sb.append("板块涨幅监控 ").append(LocalDate.now()).append("\n\n");
+        for (StockPlateGain g : gains)
+        {
+            sb.append(g.getPlateName()).append("  ");
+            if (g.getGain() == null)
+            {
+                sb.append("无成分股");
+            }
+            else
+            {
+                String sign = g.getGain().compareTo(BigDecimal.ZERO) >= 0 ? "+" : "";
+                sb.append(sign).append(g.getGain()).append("%");
+                sb.append("  (").append(g.getStockCount()).append("只)");
+            }
+            sb.append("\n");
+        }
+        mailNotifyService.send("板块涨幅监控 " + LocalDate.now(), sb.toString());
     }
 
     @Override
