@@ -356,30 +356,38 @@ public class StockTechnicalScreenServiceImpl implements IStockTechnicalScreenSer
             log.info("14:30预测：前置组 {} 只中无符合条件的股票", members.size());
             return;
         }
-        // 排序：板块最大连板(降序) → 板块涨停数量(降序) → 9日累计(降序)
+        // 排序：板块最大连板(降序) → 板块涨停数量(降序) → 板块名(分组) → 9日累计(降序)
         ranked.sort((a, b) -> {
             int b1 = (Integer) a[4], b2 = (Integer) b[4];
             if (b1 != b2) return Integer.compare(b2, b1);
             int c1 = (Integer) a[5], c2 = (Integer) b[5];
             if (c1 != c2) return Integer.compare(c2, c1);
+            String p1 = (String) a[6], p2 = (String) b[6];
+            if (!p1.equals(p2)) return p1.compareTo(p2);
             return Double.compare((Double) b[3], (Double) a[3]);
         });
 
         StringBuilder sb = new StringBuilder();
         sb.append("9天趋势上涨首次信号（14:30 实时预测，数据截至 ").append(lastClosed).append("），共 ")
                 .append(ranked.size()).append(" 只，按板块最大连板/涨停数量排序：\n\n");
+        String currentPlate = null;
         for (Object[] row : ranked)
         {
+            String plate = (String) row[6];
+            String plateLabel = (plate == null || plate.isEmpty()) ? "无板块" : plate;
+            if (!plateLabel.equals(currentPlate))
+            {
+                currentPlate = plateLabel;
+                int board = (Integer) row[4];
+                int cnt = (Integer) row[5];
+                sb.append("【").append(plateLabel).append("】")
+                        .append(" 最大").append(board).append("板 涨停").append(cnt).append("只\n");
+            }
             double dayChange = (Double) row[2];
             double gain = (Double) row[3];
-            int board = (Integer) row[4];
-            int cnt = (Integer) row[5];
-            String plate = (String) row[6];
-            sb.append(row[0]).append(" ").append(row[1])
+            sb.append("  ").append(row[0]).append(" ").append(row[1])
                     .append("  当天 ").append(String.format("%.2f%%", dayChange * 100))
-                    .append("  9日累计 ").append(String.format("%.2f%%", gain * 100))
-                    .append("  [").append(plate == null || plate.isEmpty() ? "无板块" : plate)
-                    .append(" 最大").append(board).append("板 涨停").append(cnt).append("只]\n");
+                    .append("  9日累计 ").append(String.format("%.2f%%", gain * 100)).append("\n");
         }
         sb.append("\n条件：前置组 + 9天趋势上涨四条件(实时价当第9天收盘) + 非涨停 + 首次信号(不在观察池)");
         mailNotifyService.send(predictSubject + " " + lastClosed, sb.toString());
