@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+"http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.ruoyi.system.mapper.StockPlateMonitorMapper">
+
+    <insert id="insertSelectedPlate">
+        insert ignore into stock_selected_plate (plate_name) values (#{plateName})
+    </insert>
+
+    <delete id="deleteSelectedPlates">
+        delete from stock_selected_plate where plate_name in
+        <foreach collection="plateNames" item="p" open="(" separator="," close=")">
+            #{p}
+        </foreach>
+    </delete>
+
+    <select id="selectSelectedPlates" resultType="StockSelectedPlate">
+        select id, plate_name as plateName, create_time as createTime
+        from stock_selected_plate order by create_time desc, id desc
+    </select>
+
+    <insert id="insertPlateGain" parameterType="StockPlateGain">
+        insert into stock_plate_gain (plate_name, gain, stock_count, calc_time)
+        values (#{plateName}, #{gain}, #{stockCount}, sysdate())
+    </insert>
+
+    <select id="selectLatestGains" resultType="StockPlateGain">
+        select g.plate_name as plateName, g.gain as gain, g.stock_count as stockCount, g.calc_time as calcTime
+        from stock_plate_gain g
+        join (
+            select plate_name, max(calc_time) as mc
+            from stock_plate_gain
+            <where>
+                <if test="plateNames != null and plateNames.size() > 0">
+                    plate_name in
+                    <foreach collection="plateNames" item="p" open="(" separator="," close=")">#{p}</foreach>
+                </if>
+            </where>
+            group by plate_name
+        ) t on t.plate_name = g.plate_name and t.mc = g.calc_time
+    </select>
+
+    <select id="selectGainHistory" resultType="StockPlateGain">
+        select plate_name as plateName, gain, stock_count as stockCount, calc_time as calcTime
+        from stock_plate_gain
+        where plate_name = #{plateName}
+        order by calc_time desc
+        limit #{limit}
+    </select>
+
+    <select id="selectRecentPlateStocks" resultType="java.util.Map">
+        select distinct r.plate_secu_name as plateName, r.secu_code as stockCode,
+               s.stock_name as stockName, s.market as market
+        from stock_limit_up_record r
+        left join stock s on s.stock_code = r.secu_code
+        where r.trade_date &gt;= #{startDate}
+          and r.plate_secu_name is not null and r.plate_secu_name &lt;&gt; ''
+          and r.plate_secu_name not in ('其他','业绩超预期','ST股')
+    </select>
+
+</mapper>
