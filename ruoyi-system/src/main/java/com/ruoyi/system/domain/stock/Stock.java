@@ -106,6 +106,10 @@ public class Stock extends BaseEntity
     @Excel(name = "最高连板日期", sort = 10, dateFormat = "yyyy-MM-dd")
     private Date maxLimitUpBoardDate;
 
+    /** 历史板块（非持久化，从 stock_limit_up_record 聚合去重填充，忽略 其他/业绩超预期/ST股） */
+    @Excel(name = "历史板块", width = 30, sort = 23)
+    private String historyPlates;
+
     /** 现价下限筛选参数（非持久化） */
     private BigDecimal minCurrentPrice;
 
@@ -274,6 +278,9 @@ public class Stock extends BaseEntity
 
     public Date getMaxLimitUpBoardDate() { return maxLimitUpBoardDate; }
     public void setMaxLimitUpBoardDate(Date maxLimitUpBoardDate) { this.maxLimitUpBoardDate = maxLimitUpBoardDate; }
+
+    public String getHistoryPlates() { return historyPlates; }
+    public void setHistoryPlates(String historyPlates) { this.historyPlates = historyPlates; }
 
     public BigDecimal getMinCurrentPrice() { return minCurrentPrice; }
     public void setMinCurrentPrice(BigDecimal minCurrentPrice) { this.minCurrentPrice = minCurrentPrice; }

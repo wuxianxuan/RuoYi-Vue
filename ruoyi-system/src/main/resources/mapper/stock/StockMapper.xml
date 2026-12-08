@@ -24,6 +24,7 @@
         <result property="lastLimitUpDate" column="last_limit_up_date" />
         <result property="maxLimitUpBoard" column="max_limit_up_board" />
         <result property="maxLimitUpBoardDate" column="max_limit_up_board_date" />
+        <result property="historyPlates" column="history_plates" />
         <result property="createBy"    column="create_by"    />
         <result property="createTime"    column="create_time"    />
         <result property="updateBy"    column="update_by"    />
@@ -51,7 +52,13 @@
         s.create_by, s.create_time, s.update_by, s.update_time, s.remark,
         s.last_limit_up_date,
         s.max_limit_up_board,
-        s.max_limit_up_board_date
+        s.max_limit_up_board_date,
+        (select group_concat(distinct r.plate_secu_name order by r.plate_secu_name separator '、')
+         from stock_limit_up_record r
+         where r.secu_code = s.stock_code
+           and r.plate_secu_name is not null and r.plate_secu_name &lt;&gt; ''
+           and r.plate_secu_name not in ('其他','业绩超预期','ST股')
+        ) as history_plates
         from stock s
         <where>
             <if test="stockCode != null  and stockCode != ''"> and s.stock_code = #{stockCode}</if>
