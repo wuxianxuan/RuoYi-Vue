@@ -219,8 +219,8 @@ stock:
     sign: 6dfce97fbf19527e4957cca0127feafd
   # 涨停采集
   limit-up:
-    # 写入 stock.remark 时跳过的非板块分类（逗号分隔）
-    skip-plates: 其他,业绩超预期
+    # 写入 stock.remark 时跳过的非板块分类（逗号分隔）；板块关联/排序时同样忽略
+    skip-plates: 其他,业绩超预期,ST股
   # 技术选股固定分组（任务5：连涨9天突破 + 9天趋势上涨）
   technical-screen:
     # 扫描市场

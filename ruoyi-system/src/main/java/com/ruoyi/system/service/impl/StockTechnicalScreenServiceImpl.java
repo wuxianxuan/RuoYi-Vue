@@ -76,6 +76,10 @@ public class StockTechnicalScreenServiceImpl implements IStockTechnicalScreenSer
     @Value("${stock.technical-screen.observation-keep-days:10}")
     private int observationKeepDays;
 
+    /** 板块关联/排序时忽略的非板块分类（如 其他、业绩超预期、ST股） */
+    @Value("${stock.limit-up.skip-plates:其他,业绩超预期,ST股}")
+    private String skipPlates;
+
     /** 14:30 预测：当天实时涨幅上限（%），达到视为涨停不推送 */
     @Value("${stock.nine-trend-predict.day-change-upper-threshold:9.8}")
     private double predictDayChangeUpperThreshold;
@@ -280,7 +284,7 @@ public class StockTechnicalScreenServiceImpl implements IStockTechnicalScreenSer
             for (StockLimitUpRecord r : tRecords)
             {
                 String plate = r.getPlateSecuName();
-                if (plate == null || plate.isEmpty())
+                if (plate == null || plate.isEmpty() || isSkipPlate(plate))
                 {
                     continue;
                 }
@@ -292,7 +296,7 @@ public class StockTechnicalScreenServiceImpl implements IStockTechnicalScreenSer
             {
                 Object code = row.get("secuCode");
                 Object plate = row.get("plateName");
-                if (code != null && plate != null)
+                if (code != null && plate != null && !isSkipPlate(plate.toString()))
                 {
                     platesOf.computeIfAbsent(code.toString(), k -> new LinkedHashSet<>()).add(plate.toString());
                 }
@@ -380,6 +384,25 @@ public class StockTechnicalScreenServiceImpl implements IStockTechnicalScreenSer
         sb.append("\n条件：前置组 + 9天趋势上涨四条件(实时价当第9天收盘) + 非涨停 + 首次信号(不在观察池)");
         mailNotifyService.send(predictSubject + " " + lastClosed, sb.toString());
         log.info("14:30预测：前置组 {} 只，首次信号候选 {} 只", members.size(), ranked.size());
+    }
+
+    /**
+     * 判断是否为应忽略的非板块分类（如 其他、业绩超预期、ST股）。
+     */
+    private boolean isSkipPlate(String plate)
+    {
+        if (plate == null || plate.isEmpty() || skipPlates == null || skipPlates.trim().isEmpty())
+        {
+            return false;
+        }
+        for (String p : skipPlates.split(","))
+        {
+            if (p.trim().equals(plate))
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
