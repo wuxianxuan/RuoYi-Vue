@@ -64,6 +64,14 @@
             <if test="stockCode != null  and stockCode != ''"> and s.stock_code = #{stockCode}</if>
             <if test="stockName != null  and stockName != ''"> and s.stock_name like concat('%', #{stockName}, '%')</if>
             <if test="remark != null  and remark != ''"> and s.remark like concat('%', #{remark}, '%')</if>
+            <if test="historyPlates != null  and historyPlates != ''">
+                and exists (
+                    select 1 from stock_limit_up_record r
+                    where r.secu_code = s.stock_code
+                      and r.plate_secu_name like concat('%', #{historyPlates}, '%')
+                      and r.plate_secu_name not in ('其他','业绩超预期','ST股')
+                )
+            </if>
             <if test="market != null  and market != ''"> and s.market = #{market}</if>
             <if test="groupIds != null and groupIds.length > 0">
                 and EXISTS (
