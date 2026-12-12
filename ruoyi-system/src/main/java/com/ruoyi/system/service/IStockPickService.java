@@ -1,7 +1,12 @@
 package com.ruoyi.system.service;
 
+import com.ruoyi.system.domain.stock.StockLimitUpRecord;
+import com.ruoyi.system.domain.stock.StockMarketRegime;
+import com.ruoyi.system.domain.stock.StockMarketSentiment;
 import com.ruoyi.system.domain.stock.StockPick;
+import com.ruoyi.system.domain.stock.StockThemeLine;
 
+import java.time.LocalDate;
 import java.util.List;
 
 /**
@@ -15,6 +20,14 @@ public interface IStockPickService
      * @return 推荐数量
      */
     int pick();
+
+    /**
+     * 盘中临时选股（不落库）：用实时环境/情绪 + 临时主线 + 临时涨停，返回候选。
+     */
+    List<StockPick> pickIntraday(LocalDate dataDate, StockMarketRegime regime,
+                                 StockMarketSentiment sentiment,
+                                 List<StockThemeLine> themes,
+                                 List<StockLimitUpRecord> todayRecords);
 
     /**
      * 最近一次选股结果。

@@ -3,6 +3,7 @@ package com.ruoyi.quartz.task;
 import com.ruoyi.system.domain.stock.StockLimitUpRecord;
 import com.ruoyi.system.domain.stock.StockMarketRegime;
 import com.ruoyi.system.domain.stock.StockMarketSentiment;
+import com.ruoyi.system.domain.stock.StockPick;
 import com.ruoyi.system.domain.stock.StockStyleRotation;
 import com.ruoyi.system.domain.stock.StockThemeLine;
 import com.ruoyi.system.service.IMailNotifyService;
@@ -10,6 +11,7 @@ import com.ruoyi.system.service.IStockCycleService;
 import com.ruoyi.system.service.IStockLimitUpRecordService;
 import com.ruoyi.system.service.IStockMarketBreadthService;
 import com.ruoyi.system.service.IStockMarketRegimeService;
+import com.ruoyi.system.service.IStockPickService;
 import com.ruoyi.system.service.IStockQuoteSyncService;
 import com.ruoyi.system.service.IStockSentimentService;
 import org.slf4j.Logger;
@@ -53,6 +55,9 @@ public class StockIntradayTask
     private IStockSentimentService stockSentimentService;
 
     @Autowired
+    private IStockPickService stockPickService;
+
+    @Autowired
     private IMailNotifyService mailNotifyService;
 
     public void analyze()
@@ -85,13 +90,27 @@ public class StockIntradayTask
         {
             log.error("盘中情绪分析失败", e);
         }
-        // 4) 邮件
-        try { sendEmail(today, senti); } catch (Exception e) { log.error("盘中邮件发送失败", e); }
+        // 4) 盘中选股（临时，不落库）
+        List<StockPick> picks = null;
+        try
+        {
+            StockMarketRegime regime = stockMarketRegimeService.getLatest();
+            StockMarketSentiment sentiment = senti == null ? null : (StockMarketSentiment) senti.get("sentiment");
+            @SuppressWarnings("unchecked")
+            List<StockThemeLine> themes = senti == null ? null : (List<StockThemeLine>) senti.get("themes");
+            picks = stockPickService.pickIntraday(today, regime, sentiment, themes, todayRecords);
+        }
+        catch (Exception e)
+        {
+            log.error("盘中选股失败", e);
+        }
+        // 5) 邮件
+        try { sendEmail(today, senti, picks); } catch (Exception e) { log.error("盘中邮件发送失败", e); }
 
         log.info("盘中综合分析完成");
     }
 
-    private void sendEmail(LocalDate today, Map<String, Object> senti)
+    private void sendEmail(LocalDate today, Map<String, Object> senti, List<StockPick> picks)
     {
         StockMarketRegime regime = stockMarketRegimeService.getLatest();
         StockStyleRotation style = stockCycleService.getLatestStyle();
@@ -133,6 +152,25 @@ public class StockIntradayTask
                     sb.append('(').append(t.getSustainDays()).append("天)");
                 }
             }
+        }
+        else
+        {
+            sb.append('-');
+        }
+        sb.append('\n');
+        sb.append("推荐：");
+        if (picks != null && !picks.isEmpty())
+        {
+            sb.append(picks.size()).append("只（");
+            for (int i = 0; i < picks.size(); i++)
+            {
+                if (i > 0)
+                {
+                    sb.append('、');
+                }
+                sb.append(picks.get(i).getStockName()).append('(').append(picks.get(i).getSignalType()).append(')');
+            }
+            sb.append(')');
         }
         else
         {

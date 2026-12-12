@@ -100,22 +100,69 @@ public class StockPickServiceImpl implements IStockPickService
             log.info("盘后选股跳过：{} 无主线题材榜单", dataDate);
             return 0;
         }
-        int n = Math.min(themeTopN, themes.size());
-        Map<String, StockThemeLine> themeMap = new LinkedHashMap<>();
-        for (int i = 0; i < n; i++)
-        {
-            StockThemeLine t = themes.get(i);
-            if (t.getPlateName() != null)
-            {
-                themeMap.put(t.getPlateName(), t);
-            }
-        }
+        Map<String, StockThemeLine> themeMap = buildThemeMap(themes);
 
-        // 3. 候选：近 windowDays 日涨停股，题材 ∈ 主线 Top N
+        // 3. 候选：近 windowDays 日涨停（落表）
         String rangeStart = dataDate.minusDays(windowDays - 1L).toString();
         String rangeEnd = dataDate.toString();
         List<StockLimitUpRecord> records = limitUpRecordMapper.selectByTradeDateRange(rangeStart, rangeEnd);
 
+        List<StockPick> topPicks = computePicks(dataDate, regime, themeMap, records);
+        if (topPicks.isEmpty())
+        {
+            log.info("盘后选股：无候选命中信号");
+            return 0;
+        }
+
+        // 落库 + 写预购股（覆盖自动部分）
+        Date sqlDate = java.sql.Date.valueOf(dataDate);
+        stockPickMapper.deleteByDate(sqlDate);
+        for (StockPick p : topPicks)
+        {
+            stockPickMapper.upsert(p);
+        }
+        writeToPrebuy(topPicks);
+
+        log.info("盘后选股完成：主线 Top{} 题材 {} 个，推荐 {} 只", themeMap.size(), themeMap.size(), topPicks.size());
+        return topPicks.size();
+    }
+
+    @Override
+    public List<StockPick> pickIntraday(LocalDate dataDate, StockMarketRegime regime,
+                                        StockMarketSentiment sentiment,
+                                        List<StockThemeLine> themes,
+                                        List<StockLimitUpRecord> todayRecords)
+    {
+        if (blocked(regime, sentiment))
+        {
+            return Collections.emptyList();
+        }
+        if (themes == null || themes.isEmpty())
+        {
+            return Collections.emptyList();
+        }
+        Map<String, StockThemeLine> themeMap = buildThemeMap(themes);
+
+        // 候选：历史落表涨停（近 windowDays 日）+ 当日临时涨停
+        String rangeStart = dataDate.minusDays(windowDays - 1L).toString();
+        List<StockLimitUpRecord> records = new ArrayList<>();
+        List<StockLimitUpRecord> history = limitUpRecordMapper.selectByTradeDateRange(rangeStart, dataDate.toString());
+        if (history != null)
+        {
+            records.addAll(history);
+        }
+        if (todayRecords != null)
+        {
+            records.addAll(todayRecords);
+        }
+        return computePicks(dataDate, regime, themeMap, records);
+    }
+
+    /** 候选归集 → 日K加载 → 信号判断 + 打分 → 排序取 Top K（不落库） */
+    private List<StockPick> computePicks(LocalDate dataDate, StockMarketRegime regime,
+                                         Map<String, StockThemeLine> themeMap,
+                                         List<StockLimitUpRecord> records)
+    {
         Map<String, Candidate> candidates = new LinkedHashMap<>();
         for (StockLimitUpRecord r : records)
         {
@@ -132,30 +179,25 @@ public class StockPickServiceImpl implements IStockPickService
                 c.theme = theme;
                 candidates.put(r.getSecuCode(), c);
             }
-            // 当日连板数（只取 dataDate 当天的记录）
             if (isSameDay(r.getTradeDate(), dataDate))
             {
                 c.board = Math.max(c.board, parseBoard(r.getUpNum()));
             }
         }
-
         if (candidates.isEmpty())
         {
-            log.info("盘后选股：主线 Top{} 内无涨停候选", n);
-            return 0;
+            return Collections.emptyList();
         }
 
-        // 4. 批量加载日K
         List<String> codes = new ArrayList<>(candidates.keySet());
         String kStart = dataDate.minusDays(60L).toString();
-        List<StockKline> allKlines = klineMapper.selectKlineByCodesAndDays(codes, "D", kStart, rangeEnd);
+        List<StockKline> allKlines = klineMapper.selectKlineByCodesAndDays(codes, "D", kStart, dataDate.toString());
         Map<String, List<StockKline>> klineByCode = new HashMap<>();
         for (StockKline k : allKlines)
         {
             klineByCode.computeIfAbsent(k.getStockCode(), x -> new ArrayList<>()).add(k);
         }
 
-        // 5. 信号判断 + 打分
         int topK = StockMarketRegime.OFFENSE.equals(regime == null ? null : regime.getRegime())
                 ? topKOffense : topKNeutral;
         List<StockPick> picks = new ArrayList<>();
@@ -187,8 +229,7 @@ public class StockPickServiceImpl implements IStockPickService
 
         if (picks.isEmpty())
         {
-            log.info("盘后选股：候选 {} 只均未命中信号", candidates.size());
-            return 0;
+            return Collections.emptyList();
         }
 
         picks.sort((a, b) -> b.getStrengthScore().compareTo(a.getStrengthScore()));
@@ -198,19 +239,22 @@ public class StockPickServiceImpl implements IStockPickService
         {
             topPicks.get(i).setRankNo(i + 1);
         }
+        return topPicks;
+    }
 
-        // 6. 落库 + 写预购股（覆盖自动部分）
-        Date sqlDate = java.sql.Date.valueOf(dataDate);
-        stockPickMapper.deleteByDate(sqlDate);
-        for (StockPick p : topPicks)
+    private Map<String, StockThemeLine> buildThemeMap(List<StockThemeLine> themes)
+    {
+        int n = Math.min(themeTopN, themes.size());
+        Map<String, StockThemeLine> themeMap = new LinkedHashMap<>();
+        for (int i = 0; i < n; i++)
         {
-            stockPickMapper.upsert(p);
+            StockThemeLine t = themes.get(i);
+            if (t.getPlateName() != null)
+            {
+                themeMap.put(t.getPlateName(), t);
+            }
         }
-        writeToPrebuy(topPicks);
-
-        log.info("盘后选股完成：主线 Top{} 题材 {} 个，候选 {} 只，推荐 {} 只",
-                n, themeMap.size(), candidates.size(), topPicks.size());
-        return topPicks.size();
+        return themeMap;
     }
 
     @Override
