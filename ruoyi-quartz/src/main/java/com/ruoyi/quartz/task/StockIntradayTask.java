@@ -1,5 +1,6 @@
 package com.ruoyi.quartz.task;
 
+import com.ruoyi.system.domain.stock.StockIntradayRecommend;
 import com.ruoyi.system.domain.stock.StockLimitUpRecord;
 import com.ruoyi.system.domain.stock.StockMarketRegime;
 import com.ruoyi.system.domain.stock.StockMarketSentiment;
@@ -7,6 +8,7 @@ import com.ruoyi.system.domain.stock.StockStyleRotation;
 import com.ruoyi.system.domain.stock.StockThemeLine;
 import com.ruoyi.system.service.IMailNotifyService;
 import com.ruoyi.system.service.IStockCycleService;
+import com.ruoyi.system.service.IStockIntradayRecommendService;
 import com.ruoyi.system.service.IStockLimitUpRecordService;
 import com.ruoyi.system.service.IStockMarketBreadthService;
 import com.ruoyi.system.service.IStockMarketRegimeService;
@@ -17,6 +19,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
@@ -53,6 +56,9 @@ public class StockIntradayTask
     private IStockSentimentService stockSentimentService;
 
     @Autowired
+    private IStockIntradayRecommendService stockIntradayRecommendService;
+
+    @Autowired
     private IMailNotifyService mailNotifyService;
 
     public void analyze()
@@ -85,13 +91,25 @@ public class StockIntradayTask
         {
             log.error("盘中情绪分析失败", e);
         }
-        // 4) 邮件
-        try { sendEmail(today, senti); } catch (Exception e) { log.error("盘中邮件发送失败", e); }
+        // 4) 盘中推荐（主线TopN → 匹配分组 → 6日四条件）
+        List<StockIntradayRecommend> recommends = null;
+        try
+        {
+            @SuppressWarnings("unchecked")
+            List<StockThemeLine> themes = senti == null ? null : (List<StockThemeLine>) senti.get("themes");
+            recommends = stockIntradayRecommendService.recommend(today, themes);
+        }
+        catch (Exception e)
+        {
+            log.error("盘中推荐失败", e);
+        }
+        // 5) 邮件
+        try { sendEmail(today, senti, recommends); } catch (Exception e) { log.error("盘中邮件发送失败", e); }
 
         log.info("盘中综合分析完成");
     }
 
-    private void sendEmail(LocalDate today, Map<String, Object> senti)
+    private void sendEmail(LocalDate today, Map<String, Object> senti, List<StockIntradayRecommend> recommends)
     {
         StockMarketRegime regime = stockMarketRegimeService.getLatest();
         StockStyleRotation style = stockCycleService.getLatestStyle();
@@ -138,7 +156,37 @@ public class StockIntradayTask
         {
             sb.append('-');
         }
+        sb.append('\n');
+        sb.append("推荐：");
+        if (recommends != null && !recommends.isEmpty())
+        {
+            for (StockIntradayRecommend rec : recommends)
+            {
+                sb.append('\n').append("【").append(rec.getThemeName()).append("】")
+                        .append(" 最大").append(rec.getMaxBoard() == null ? "-" : rec.getMaxBoard()).append("板")
+                        .append(" 涨停").append(rec.getLimitUpCount() == null ? 0 : rec.getLimitUpCount()).append("只");
+                for (StockIntradayRecommend.RecStock rs : rec.getStocks())
+                {
+                    sb.append('\n').append("  ").append(rs.getStockCode()).append(" ").append(rs.getStockName())
+                            .append("  当天 ").append(fmtPct(rs.getTodayChange()))
+                            .append("  6日累计 ").append(fmtPct(rs.getCum6Change()));
+                }
+            }
+        }
+        else
+        {
+            sb.append('-');
+        }
 
         mailNotifyService.send("主线情绪 " + today, sb.toString());
+    }
+
+    private String fmtPct(BigDecimal v)
+    {
+        if (v == null)
+        {
+            return "-";
+        }
+        return String.format("%.2f%%", v);
     }
 }

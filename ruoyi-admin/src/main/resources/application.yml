@@ -243,10 +243,5 @@ stock:
     small-rank: 1000         # 小盘：流通市值排名 N 名之后（≈中证1000/2000）
     value-percentile: 30     # 价值：PE 最低前 30%（低估值）
     growth-percentile: 70    # 成长：PE 最高后 30%（高估值），即 PE 排名 > 70%
-  pick:
-    theme-top-n: 5           # 选股：主线题材 Top N
-    window-days: 5           # 选股：涨停观察窗口（交易日）
-    top-k-offense: 10        # 选股：进攻环境推荐数量
-    top-k-neutral: 5         # 选股：中性环境推荐数量
-    intraday-min-change: 5   # 盘中选股：当日涨幅下限(%)，强势但未涨停
-    intraday-limit-up: 9.8   # 盘中选股：当日涨幅上限(%)，达到视为涨停买不进
+  recommend:
+    theme-top-n: 5           # 盘中推荐：主线题材榜 Top N
