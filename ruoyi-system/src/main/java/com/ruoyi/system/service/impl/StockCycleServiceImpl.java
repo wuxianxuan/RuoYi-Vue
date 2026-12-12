@@ -65,13 +65,13 @@ public class StockCycleServiceImpl implements IStockCycleService
     @Value("${stock.cycle.small-rank:1000}")
     private int smallRank;
 
-    /** 价值 PE 阈值（0<PE<valuePe 视为价值） */
-    @Value("${stock.cycle.value-pe:20}")
-    private double valuePe;
+    /** 价值：PE 最低的前 N%（低估值） */
+    @Value("${stock.cycle.value-percentile:30}")
+    private int valuePercentile;
 
-    /** 成长 PE 阈值（PE>growthPe 视为成长） */
-    @Value("${stock.cycle.growth-pe:40}")
-    private double growthPe;
+    /** 成长：PE 最高的后 (100-N)%（高估值），即 PE 排名 > N% */
+    @Value("${stock.cycle.growth-percentile:70}")
+    private int growthPercentile;
 
     @Override
     public void analyze()
@@ -218,12 +218,45 @@ public class StockCycleServiceImpl implements IStockCycleService
             }
         }
 
+        // 2) 价值/成长：按 PE 升序排名分位（只取 PE>0 的股票）
+        List<StockDailyQuote> peSorted = new ArrayList<>();
+        for (StockDailyQuote q : dayQuotes)
+        {
+            double pe = q.getPeRatio() == null ? 0 : q.getPeRatio().doubleValue();
+            if (pe > 0)
+            {
+                peSorted.add(q);
+            }
+        }
+        peSorted.sort((a, b) -> Double.compare(
+                a.getPeRatio() == null ? 0 : a.getPeRatio().doubleValue(),
+                b.getPeRatio() == null ? 0 : b.getPeRatio().doubleValue()));
+        Set<String> valueCodes = new HashSet<>();
+        Set<String> growthCodes = new HashSet<>();
+        int valueCut = (int) Math.round(peSorted.size() * valuePercentile / 100.0);
+        int growthCut = (int) Math.round(peSorted.size() * growthPercentile / 100.0);
+        for (int i = 0; i < peSorted.size(); i++)
+        {
+            String code = peSorted.get(i).getStockCode();
+            if (code == null)
+            {
+                continue;
+            }
+            if (i < valueCut)
+            {
+                valueCodes.add(code);
+            }
+            if (i >= growthCut)
+            {
+                growthCodes.add(code);
+            }
+        }
+
         double largeSum = 0, largeN = 0, smallSum = 0, smallN = 0;
         double valueSum = 0, valueN = 0, growthSum = 0, growthN = 0;
         for (StockDailyQuote q : dayQuotes)
         {
             double chg = q.getChangeRate() == null ? 0 : q.getChangeRate().doubleValue();
-            double pe = q.getPeRatio() == null ? 0 : q.getPeRatio().doubleValue();
             String code = q.getStockCode();
             if (largeCodes.contains(code))
             {
@@ -235,12 +268,12 @@ public class StockCycleServiceImpl implements IStockCycleService
                 smallSum += chg;
                 smallN++;
             }
-            if (pe > 0 && pe < valuePe)
+            if (valueCodes.contains(code))
             {
                 valueSum += chg;
                 valueN++;
             }
-            else if (pe > growthPe)
+            else if (growthCodes.contains(code))
             {
                 growthSum += chg;
                 growthN++;
