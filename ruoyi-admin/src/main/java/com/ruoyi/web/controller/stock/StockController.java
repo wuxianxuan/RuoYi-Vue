@@ -56,6 +56,7 @@ public class StockController extends BaseController
     {
         List<Stock> list = stockService.selectStockList(stock);
         ExcelUtil<Stock> util = new ExcelUtil<Stock>(Stock.class);
+        util.hideColumn("remark");
         util.exportExcel(response, list, "股票基础数据");
     }
 

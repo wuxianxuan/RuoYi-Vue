@@ -32,4 +32,9 @@ public interface IStockRiskCheckService
      * 周度复盘：和上周比，新增/解除的风险 + 近失名单（页面顶部提示用）
      */
     Map<String, Object> review(String groupName);
+
+    /**
+     * 当前排雷进度（供前端轮询展示进度条）
+     */
+    Map<String, Object> getProgress();
 }

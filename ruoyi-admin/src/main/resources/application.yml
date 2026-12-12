@@ -179,9 +179,6 @@ stock:
   list-sync:
     api-url: https://push2.eastmoney.com/api/qt/clist/get
     page-size: 5000
-  # 日期分组清理：只清名称以 _yyyy-MM-dd 结尾的分组
-  group-clean:
-    keep-days: 30
   # 数据完整性校验
   data-check:
     quote-min: 5000
@@ -221,67 +218,6 @@ stock:
   limit-up:
     # 写入 stock.remark 时跳过的非板块分类（逗号分隔）；板块关联/排序时同样忽略
     skip-plates: 其他,业绩超预期,ST股
-  # 技术选股固定分组（任务5：连涨9天突破 + 9天趋势上涨）
-  technical-screen:
-    # 扫描市场
-    markets: SH,SZ
-    # 是否排除 ST/*ST
-    exclude-st: true
-    # 排除的代码前缀：创业板、科创板
-    exclude-code-prefixes: 300,301,688,689
-    # 连涨8天突破（购入推荐，次日冲高获利）
-    eight-consecutive-days: 8
-    eight-breakout-group: 连涨8天突破
-    # 连涨9天突破：连续上涨天数
-    nine-consecutive-days: 9
-    # 连涨9天突破：突破前 N 日最高价
-    breakout-lookback-days: 20
-    nine-breakout-group: 连涨9天突破
-    # 9天趋势上涨：观察窗口交易日数
-    trend-window-days: 9
-    # 9天趋势上涨：累计涨幅阈值(%)
-    trend-gain-threshold: 15.0
-    # 9天趋势上涨：单日最大跌幅阈值(%)
-    trend-drop-threshold: 5.0
-    nine-trend-group: 9天趋势上涨
-    # 观察池：连涨9天突破 + 9天趋势上涨 合格股票累积池，手动维护
-    observation-group: 观察池
-    # 观察池只保留最近 N 个交易日入池的股票（超过则删除，便于回调后再次入池）
-    observation-keep-days: 10
-    # 9天趋势上涨前置（8天窗口，昨日收盘维护，14:30 实时预测用）
-    eight-trend-group: 9天趋势上涨前置
-    precursor-drop-days: 4          # 8天内允许的下跌天数上限
-    precursor-gain-threshold: 10.0  # 8日累计涨幅阈值(%)
-    precursor-drop-threshold: 5.0   # 单日最大跌幅阈值(%)
-    # 回测/补数据才用的全量回看日历天数
-    observation-lookback-days: 90
-  # 9天趋势上涨 14:30 实时预测（候选推送）
-  nine-trend-predict:
-    # 当天实时涨幅上限(%)，达到该值视为涨停，不推送
-    day-change-upper-threshold: 9.8
-    # 邮件主题
-    subject: 9天趋势上涨候选
-  # 涨停热门-生成板块分组：趋势判断
-  hot:
-    # 观察窗口交易日数（含参照日）
-    trend-days: 6
-    # 累计涨幅阈值(%)：窗口内累计涨幅 >= 该值才算趋势上涨
-    trend-gain-threshold: 10.0
-    # 单日最大跌幅阈值(%)：窗口内单日跌幅不超过该值
-    trend-drop-threshold: 3.0
-  # 分时K线增量落库（由 stockKlineSyncTask 在日K同步完成后调用）
-  # 默认全市场采集（不确定后续分析用到哪些股票），只写库中尚不存在的 bar
-  minute-collect:
-    # 是否启用
-    enabled: true
-    # 是否全市场（true=全部 SH/SZ；false=只采涨停股+趋势池）
-    include-all: true
-    # 分时K线类型（写入 stock_kline.kline_type）
-    minute-type: m5
-    # 每只票每次拉取的 bar 数量（96=最近2天，响应体积约为320根的1/3）
-    fetch-bars: 96
-    # 并行线程数（日K同步用50，分时对齐后全市场约3-5分钟）
-    thread-pool-size: 32
   # 邮件推送配置（把推荐结果推到手机邮箱）
   notify:
     # 是否启用邮件推送
@@ -292,4 +228,18 @@ stock:
     from:
     # 邮件主题前缀
     subject: 尾盘推荐
+  # 回测引擎（P4）：成本/滑点/止损
+  backtest:
+    commission-rate: 0.0003   # 佣金(双边)
+    stamp-tax-rate: 0.0005    # 印花税(卖出)
+    slippage-rate: 0.001      # 滑点
+    time-stop-days: 10        # 时间止损：N 日未创新高
+    max-holding-days: 20      # 最大持有交易日
 
+  # 周期层：风格轮动 + 行业景气
+  cycle:
+    window-days: 20          # 观察窗口交易日数
+    large-cap: 200           # 大盘流通市值阈值(亿)
+    small-cap: 50            # 小盘流通市值阈值(亿)
+    value-pe: 20             # 价值PE阈值(0<PE<该值)
+    growth-pe: 40            # 成长PE阈值(PE>该值)

@@ -50,16 +50,4 @@ public interface StockKlineMapper {
      */
     public List<String> selectDistinctTradeDates(@Param("startDate") String startDate,
                                                  @Param("endDate") String endDate);
-
-    /**
-     * 查询区间内所有有 m5 分时K的交易日（升序），用于尾盘回测。
-     */
-    public List<String> selectDistinctMinuteDates(@Param("startDate") String startDate,
-                                                  @Param("endDate") String endDate);
-
-    /**
-     * 批量查询指定类型K线在库中的最大时间（用于分时增量同步），返回 stockCode / maxTime
-     */
-    public List<java.util.Map<String, Object>> selectMaxMinuteTime(@Param("stockCodes") List<String> stockCodes,
-                                                                   @Param("klineType") String klineType);
 }

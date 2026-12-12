@@ -59,4 +59,13 @@
         order by trade_date asc
     </select>
 
+    <select id="selectLatest" resultMap="StockMarketBreadthResult">
+        select trade_date, total_count, up_count, down_count, flat_count,
+               up_down_ratio, up_ratio, down_ratio, avg_change, median_change,
+               create_time, update_time
+        from stock_market_breadth
+        order by trade_date desc
+        limit 1
+    </select>
+
 </mapper>

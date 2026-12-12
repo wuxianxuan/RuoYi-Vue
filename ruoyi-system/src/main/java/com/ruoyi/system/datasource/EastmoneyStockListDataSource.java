@@ -57,7 +57,7 @@ public class EastmoneyStockListDataSource
                     .queryParam("invt", 2)
                     .queryParam("fid", "f3")
                     .queryParam("fs", "m:0+t:6,m:0+t:80,m:1+t:2,m:1+t:23,m:0+t:81+s:2048")
-                    .queryParam("fields", "f12,f14")
+                    .queryParam("fields", "f12,f14,f100")
                     .build()
                     .encode()
                     .toUri();
@@ -100,6 +100,7 @@ public class EastmoneyStockListDataSource
                 stock.setStockCode(code);
                 stock.setStockName(name);
                 stock.setMarket(inferMarket(code));
+                stock.setIndustry(text(item, "f100"));
                 result.add(stock);
             }
 

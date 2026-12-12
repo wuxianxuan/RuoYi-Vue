@@ -1,11 +1,8 @@
 package com.ruoyi.quartz.task;
 
 import com.ruoyi.system.domain.stock.Stock;
-import com.ruoyi.system.domain.stock.StockMarketBreadth;
 import com.ruoyi.system.mapper.StockMapper;
 import com.ruoyi.system.service.IStockKlineService;
-import com.ruoyi.system.service.IStockMarketBreadthService;
-import com.ruoyi.system.service.IStockMinuteKlineCollectService;
 import com.ruoyi.system.service.IStockQuoteSyncService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -21,8 +18,9 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * 股票K线数据定时同步任务（含每日市场涨跌宽度统计）
- * 通过 RuoYi 定时任务管理页面配置，调用目标字符串: stockKlineSyncTask.syncKline()
+ * 股票数据同步任务：每日行情快照 + 日K（只做数据拉取，不含盘后分析）。
+ * 盘后分析（市场宽度/环境档位/周期）已拆到 stockPostCloseAnalysisTask。
+ * 调用目标字符串: stockKlineSyncTask.syncKline()
  * 建议 cron: 0 30 15 * * ?（交易日下午3:30）
  *
  * @author ruoyi
@@ -39,13 +37,7 @@ public class StockKlineSyncTask
     private IStockKlineService stockKlineService;
 
     @Autowired
-    private IStockMinuteKlineCollectService stockMinuteKlineCollectService;
-
-    @Autowired
     private IStockQuoteSyncService stockQuoteSyncService;
-
-    @Autowired
-    private IStockMarketBreadthService stockMarketBreadthService;
 
     @Autowired
     @Qualifier("threadPoolTaskExecutor")
@@ -86,9 +78,9 @@ public class StockKlineSyncTask
 
         log.info("开始同步股票K线数据: 日期范围={} ~ {}, K线类型={}", startDate, endDate, klineType);
 
-        // 步骤 1/4：每日行情快照（腾讯批量接口，覆盖沪/深/北）
-        // 与K线解耦：行情失败不影响日K/分时同步
-        log.info("---------- 步骤 1/4：每日行情快照 ----------");
+        // 步骤 1/2：每日行情快照（腾讯批量接口，覆盖沪/深/北）
+        // 与K线解耦：行情失败不影响日K同步
+        log.info("---------- 步骤 1/2：每日行情快照 ----------");
         try
         {
             stockQuoteSyncService.syncDailyQuote();
@@ -98,8 +90,8 @@ public class StockKlineSyncTask
             log.error("每日行情快照同步失败（不影响后续K线）", e);
         }
 
-        // 步骤 2/4：日K
-        log.info("---------- 步骤 2/4：日K同步 ----------");
+        // 步骤 2/2：日K
+        log.info("---------- 步骤 2/2：日K同步 ----------");
         try
         {
             List<Stock> stocks = stockMapper.selectStocksByMarkets(java.util.Arrays.asList("SH", "SZ"));
@@ -155,32 +147,6 @@ public class StockKlineSyncTask
         catch (Exception e)
         {
             log.error("K线同步任务执行异常", e);
-        }
-
-        // 步骤 3/4：日K同步完成后，增量同步分时K线，供后续盘口分析使用
-        log.info("---------- 步骤 3/4：分时K线同步 ----------");
-        try
-        {
-            stockMinuteKlineCollectService.syncMinuteKline(days);
-        }
-        catch (Exception e)
-        {
-            log.error("分时K线同步失败（不影响已完成的日K）", e);
-        }
-
-        // 步骤 4/4：市场涨跌宽度统计（供任务5 技术分组使用）
-        log.info("---------- 步骤 4/4：市场涨跌宽度统计 ----------");
-        try
-        {
-            StockMarketBreadth breadth = stockMarketBreadthService.calculateAndSaveLatest();
-            if (breadth == null)
-            {
-                log.warn("市场涨跌宽度统计为空（行情快照可能未同步）");
-            }
-        }
-        catch (Exception e)
-        {
-            log.error("市场涨跌宽度统计失败（不影响已完成的数据同步）", e);
         }
     }
 

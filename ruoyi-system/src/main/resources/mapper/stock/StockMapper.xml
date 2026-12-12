@@ -9,6 +9,7 @@
         <result property="stockCode"    column="stock_code"    />
         <result property="stockName"    column="stock_name"    />
         <result property="market"    column="market"    />
+        <result property="industry"  column="industry"  />
         <result property="peRatio"       column="pe_ratio"            />
         <result property="circMarketCap"  column="circ_market_cap"    />
         <result property="currentPrice"    column="current_price"      />
@@ -33,7 +34,7 @@
     </resultMap>
 
     <sql id="selectStockVo">
-        select id, stock_code, stock_name, market,
+        select id, stock_code, stock_name, market, industry,
                pe_ratio, circ_market_cap,
                current_price, change_rate, price_change, speed,
                turnover_rate, volume_ratio, amplitude,
@@ -242,16 +243,17 @@
 
     <insert id="batchInsertStockIdentity" parameterType="java.util.List">
         insert into stock (
-            stock_code, stock_name, market,
+            stock_code, stock_name, market, industry,
             create_by, create_time, update_by, update_time
         ) values
         <foreach collection="list" item="item" separator=",">
-            (#{item.stockCode}, #{item.stockName}, #{item.market},
+            (#{item.stockCode}, #{item.stockName}, #{item.market}, #{item.industry},
              'system', sysdate(), 'system', sysdate())
         </foreach>
         on duplicate key update
             stock_name = values(stock_name),
             market = values(market),
+            industry = values(industry),
             update_time = sysdate()
     </insert>
 

@@ -17,4 +17,7 @@ public interface StockMarketBreadthMapper
     /** 查询日期区间内的每日宽度（含首尾） */
     List<StockMarketBreadth> selectByDateRange(@Param("startDate") Date startDate,
                                                @Param("endDate") Date endDate);
+
+    /** 查询最近一个交易日的宽度统计 */
+    StockMarketBreadth selectLatest();
 }

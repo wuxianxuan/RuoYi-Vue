@@ -61,6 +61,12 @@ public class StockRiskCheckServiceImpl implements IStockRiskCheckService
     @Value("${stock.risk.group:预购股}")
     private String defaultGroup;
 
+    /** 排雷进度（供前端轮询展示进度条） */
+    private volatile boolean progressRunning = false;
+    private volatile int progressTotal = 0;
+    private volatile int progressChecked = 0;
+    private volatile String progressCurrentStock = "";
+
     @Value("${stock.risk.window-days:5}")
     private int windowDays;
 
@@ -201,37 +207,62 @@ public class StockRiskCheckServiceImpl implements IStockRiskCheckService
         Map<String, StockQuoteSnapshot> quoteMap = loadQuotes(stocks);
         Map<String, List<StockLockupSchedule>> liftMap = loadLifts(stocks, checkDate);
 
-        List<StockRiskCheck> rows = new ArrayList<>(stocks.size());
-        int done = 0;
-        for (Stock stock : stocks)
-        {
-            try
-            {
-                rows.add(evaluate(groupName, stock, checkDate, quoteMap.get(stock.getStockCode()),
-                        liftMap.getOrDefault(stock.getStockCode(), Collections.emptyList())));
-            }
-            catch (Exception e)
-            {
-                log.error("排雷失败: {} {}, err={}", stock.getStockCode(), stock.getStockName(), e.getMessage(), e);
-            }
-            done++;
-            if (done % 10 == 0)
-            {
-                log.info("排雷进度 {}/{}", done, stocks.size());
-            }
-        }
+        progressRunning = true;
+        progressTotal = stocks.size();
+        progressChecked = 0;
+        progressCurrentStock = "";
 
-        Date sqlDate = toDate(checkDate);
-        riskCheckMapper.deleteByGroupAndDate(groupName, sqlDate);
-        if (!rows.isEmpty())
+        try
         {
-            riskCheckMapper.batchInsert(rows);
+            List<StockRiskCheck> rows = new ArrayList<>(stocks.size());
+            int done = 0;
+            for (Stock stock : stocks)
+            {
+                progressCurrentStock = stock.getStockCode() + " " + stock.getStockName();
+                try
+                {
+                    rows.add(evaluate(groupName, stock, checkDate, quoteMap.get(stock.getStockCode()),
+                            liftMap.getOrDefault(stock.getStockCode(), Collections.emptyList())));
+                }
+                catch (Exception e)
+                {
+                    log.error("排雷失败: {} {}, err={}", stock.getStockCode(), stock.getStockName(), e.getMessage(), e);
+                }
+                done++;
+                progressChecked = done;
+                if (done % 10 == 0)
+                {
+                    log.info("排雷进度 {}/{}", done, stocks.size());
+                }
+            }
+
+            Date sqlDate = toDate(checkDate);
+            riskCheckMapper.deleteByGroupAndDate(groupName, sqlDate);
+            if (!rows.isEmpty())
+            {
+                riskCheckMapper.batchInsert(rows);
+            }
+            log.info("排雷完成：分组「{}」{} 只，写入 {} 条（A={}, B={}）",
+                    groupName, stocks.size(), rows.size(),
+                    rows.stream().filter(r -> "A".equals(r.getRiskLevel())).count(),
+                    rows.stream().filter(r -> "B".equals(r.getRiskLevel())).count());
+            return rows.size();
         }
-        log.info("排雷完成：分组「{}」{} 只，写入 {} 条（A={}, B={}）",
-                groupName, stocks.size(), rows.size(),
-                rows.stream().filter(r -> "A".equals(r.getRiskLevel())).count(),
-                rows.stream().filter(r -> "B".equals(r.getRiskLevel())).count());
-        return rows.size();
+        finally
+        {
+            progressRunning = false;
+        }
+    }
+
+    @Override
+    public Map<String, Object> getProgress()
+    {
+        Map<String, Object> p = new HashMap<>();
+        p.put("running", progressRunning);
+        p.put("total", progressTotal);
+        p.put("checked", progressChecked);
+        p.put("currentStock", progressCurrentStock);
+        return p;
     }
 
     @Override

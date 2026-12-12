@@ -41,13 +41,22 @@ public class StockDataCheckServiceImpl implements IStockDataCheckService
         LocalDate today = LocalDate.now();
         java.sql.Date date = java.sql.Date.valueOf(today);
 
+        // 数据源层
         Integer quoteCount = count("select count(distinct stock_code) from stock_daily_quote where trade_date = ?", date);
         Integer klineCount = count("select count(distinct stock_code) from stock_kline where kline_type = 'D' and date(trade_time) = ?", date);
         Integer limitUpCount = count("select count(*) from stock_limit_up_record where trade_date = ?", date);
         Integer lockupCount = count("select count(*) from stock_lockup_schedule where free_date >= ?", date);
 
-        log.info("数据校验 {}: 行情 {} 只, 日K {} 只, 涨停 {} 条, 未来解禁 {} 条",
-                today, quoteCount, klineCount, limitUpCount, lockupCount);
+        // 分析层（盘后分析：周期；情绪分析：主线/情绪）
+        Integer regimeCount = count("select count(*) from stock_market_regime where trade_date = ?", date);
+        Integer styleCount = count("select count(*) from stock_style_rotation where trade_date = ?", date);
+        Integer industryCount = count("select count(*) from stock_industry_strength where trade_date = ?", date);
+        Integer sentimentCount = count("select count(*) from stock_market_sentiment where trade_date = ?", date);
+        Integer themeCount = count("select count(*) from stock_theme_line where trade_date = ?", date);
+
+        log.info("数据校验 {}: 行情 {} 日K {} 涨停 {} 解禁 {} | 环境 {} 风格 {} 行业 {} 情绪 {} 主线 {}",
+                today, quoteCount, klineCount, limitUpCount, lockupCount,
+                regimeCount, styleCount, industryCount, sentimentCount, themeCount);
 
         List<String> problems = new ArrayList<>();
         if (quoteCount < quoteMin)
@@ -65,6 +74,26 @@ public class StockDataCheckServiceImpl implements IStockDataCheckService
         if (lockupCount == 0)
         {
             problems.add("未来解禁日程为 0（解禁同步可能失败）");
+        }
+        if (regimeCount == 0)
+        {
+            problems.add("环境档位当日无数据（盘后分析可能失败）");
+        }
+        if (styleCount == 0)
+        {
+            problems.add("风格轮动当日无数据（盘后分析可能失败）");
+        }
+        if (industryCount == 0)
+        {
+            problems.add("行业景气当日无数据（盘后分析失败或行业字段未补全）");
+        }
+        if (sentimentCount == 0)
+        {
+            problems.add("情绪阶段当日无数据（情绪分析可能失败）");
+        }
+        if (themeCount == 0)
+        {
+            problems.add("主线题材当日无数据（情绪分析可能失败）");
         }
 
         if (problems.isEmpty())

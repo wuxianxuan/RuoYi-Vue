@@ -30,14 +30,24 @@ public class Stock extends BaseEntity
     private String stockName;
 
     /** 市场：SH / SZ / BJ / HK / US */
-    @Excel(name = "市场", sort = 3)
     private String market;
+
+    /** 市场名称（非持久化，导出用） */
+    @Excel(name = "市场", sort = 3)
+    private String marketName;
+
+    /** 板块名称（非持久化，导出用，对应 remark） */
+    @Excel(name = "板块", sort = 5)
+    private String plateName;
+
+    /** 东财行业 */
+    private String industry;
 
     /** 所属分组名称列表（非持久化，联表 stock_group_stock 填充） */
     private List<String> groupNames;
 
     /** 所属分组名称（顿号拼接，用于导出） */
-    @Excel(name = "所属分组", width = 20, sort = 6)
+    @Excel(name = "所属分组", width = 20, sort = 4)
     private String groupNamesStr;
 
     /** 加入分组时间（非持久化，分组股票列表联表 stock_group_stock.create_time 填充） */
@@ -52,15 +62,12 @@ public class Stock extends BaseEntity
     private BigDecimal changeRate;
 
     /** 年初至今涨幅(%)（非持久化，展示用，基准为上年末收盘价） */
-    @Excel(name = "年初至今涨幅(%)", sort = 22)
     private BigDecimal ytdChangeRate;
 
     /** 涨跌 */
-    @Excel(name = "涨跌", sort = 13)
     private BigDecimal priceChange;
 
     /** 涨速(%) */
-    @Excel(name = "涨速(%)", sort = 14)
     private BigDecimal speed;
 
     /** 换手率(%) */
@@ -80,7 +87,6 @@ public class Stock extends BaseEntity
     private BigDecimal turnoverAmount;
 
     /** 流通股 */
-    @Excel(name = "流通股", sort = 19)
     private BigDecimal circulatingShares;
 
     /** 流通市值 */
@@ -95,19 +101,16 @@ public class Stock extends BaseEntity
     private Long[] groupIds;
 
     /** 最新涨停日期（持久化，由涨停数据采集任务写入） */
-    @Excel(name = "最新涨停日期", sort = 8, dateFormat = "yyyy-MM-dd")
     private Date lastLimitUpDate;
 
     /** 历史最高连板数（持久化，由涨停数据采集任务写入，仅增不减） */
-    @Excel(name = "历史最高连板数", sort = 9)
     private Integer maxLimitUpBoard;
 
     /** 历史最高连板数对应交易日（持久化，与 maxLimitUpBoard 一起写入） */
-    @Excel(name = "最高连板日期", sort = 10, dateFormat = "yyyy-MM-dd")
     private Date maxLimitUpBoardDate;
 
     /** 历史板块（非持久化，从 stock_limit_up_record 聚合去重填充，忽略 其他/业绩超预期/ST股） */
-    @Excel(name = "历史板块", width = 30, sort = 23)
+    @Excel(name = "历史板块", width = 30, sort = 6)
     private String historyPlates;
 
     /** 现价下限筛选参数（非持久化） */
@@ -179,6 +182,27 @@ public class Stock extends BaseEntity
     {
         return market;
     }
+
+    public String getMarketName()
+    {
+        if (marketName != null && !marketName.isEmpty()) return marketName;
+        if ("SH".equals(market)) return "上证";
+        if ("SZ".equals(market)) return "深证";
+        if ("BJ".equals(market)) return "北证";
+        return market;
+    }
+
+    public void setMarketName(String marketName) { this.marketName = marketName; }
+
+    public String getPlateName()
+    {
+        return getRemark();
+    }
+
+    public void setPlateName(String plateName) { this.plateName = plateName; }
+
+    public void setIndustry(String industry) { this.industry = industry; }
+    public String getIndustry() { return industry; }
 
     public void setPeRatio(BigDecimal peRatio)
     {

@@ -13,7 +13,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 持仓排雷Controller
+ * 股票排雷Controller
  *
  * @author ruoyi
  */
@@ -23,6 +23,15 @@ public class StockRiskController extends BaseController
 {
     @Autowired
     private IStockRiskCheckService stockRiskCheckService;
+
+    /**
+     * 排雷进度（前端轮询展示进度条）
+     */
+    @GetMapping("/progress")
+    public AjaxResult progress()
+    {
+        return success(stockRiskCheckService.getProgress());
+    }
 
     /**
      * 某分组最近一次排雷结果
@@ -45,7 +54,7 @@ public class StockRiskController extends BaseController
     /**
      * 立即重跑（不等定时任务）
      */
-    @Log(title = "持仓排雷", businessType = BusinessType.OTHER)
+    @Log(title = "股票排雷", businessType = BusinessType.OTHER)
     @PostMapping("/run")
     public AjaxResult run(@RequestParam(defaultValue = "预购股") String groupName)
     {

@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.ruoyi.system.mapper.StockMarketRegimeMapper">
+
+    <resultMap type="StockMarketRegime" id="StockMarketRegimeResult">
+        <result property="id"            column="id"             />
+        <result property="tradeDate"     column="trade_date"     />
+        <result property="regime"        column="regime"         />
+        <result property="positionCap"   column="position_cap"   />
+        <result property="newOrderLimit" column="new_order_limit"/>
+        <result property="monthFlag"     column="month_flag"     />
+        <result property="cycleStage"    column="cycle_stage"    />
+        <result property="upRatio"       column="up_ratio"       />
+        <result property="upDownRatio"   column="up_down_ratio"  />
+        <result property="medianChange"  column="median_change"  />
+        <result property="reason"        column="reason"         />
+        <result property="createTime"    column="create_time"    />
+        <result property="updateTime"    column="update_time"    />
+    </resultMap>
+
+    <insert id="upsert" parameterType="StockMarketRegime">
+        insert into stock_market_regime (
+            trade_date, regime, position_cap, new_order_limit, month_flag, cycle_stage,
+            up_ratio, up_down_ratio, median_change, reason, create_time, update_time
+        ) values (
+            #{tradeDate}, #{regime}, #{positionCap}, #{newOrderLimit}, #{monthFlag}, #{cycleStage},
+            #{upRatio}, #{upDownRatio}, #{medianChange}, #{reason}, sysdate(), sysdate()
+        )
+        on duplicate key update
+            regime = values(regime),
+            position_cap = values(position_cap),
+            new_order_limit = values(new_order_limit),
+            month_flag = values(month_flag),
+            cycle_stage = values(cycle_stage),
+            up_ratio = values(up_ratio),
+            up_down_ratio = values(up_down_ratio),
+            median_change = values(median_change),
+            reason = values(reason),
+            update_time = sysdate()
+    </insert>
+
+    <select id="selectByTradeDate" resultMap="StockMarketRegimeResult">
+        select id, trade_date, regime, position_cap, new_order_limit, month_flag, cycle_stage,
+               up_ratio, up_down_ratio, median_change, reason, create_time, update_time
+        from stock_market_regime
+        where trade_date = #{tradeDate}
+    </select>
+
+    <select id="selectLatest" resultMap="StockMarketRegimeResult">
+        select id, trade_date, regime, position_cap, new_order_limit, month_flag, cycle_stage,
+               up_ratio, up_down_ratio, median_change, reason, create_time, update_time
+        from stock_market_regime
+        order by trade_date desc
+        limit 1
+    </select>
+
+</mapper>

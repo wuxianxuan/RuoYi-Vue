@@ -15,8 +15,6 @@ public interface StockGroupMapper {
 
     public int updateGroup(StockGroup stockGroup);
 
-    public int deleteGroupById(Long id);
-
     public int deleteGroupByIds(Long[] ids);
 
     public int insertGroupStocks(@Param("groupId") Long groupId, @Param("stockCodes") String[] stockCodes);
@@ -52,9 +50,4 @@ public interface StockGroupMapper {
      * 批量查询股票所属分组名称（按 stock_code IN 列表，返回 stock_code 和分组名称）
      */
     public List<java.util.Map<String, Object>> selectGroupNamesByStockCodes(@Param("stockCodes") List<String> stockCodes);
-
-    /**
-     * 查询名称以 _yyyy-MM-dd 结尾且创建超过指定天数的日期分组
-     */
-    public List<StockGroup> selectExpiredDatedGroups(@Param("days") int days);
 }

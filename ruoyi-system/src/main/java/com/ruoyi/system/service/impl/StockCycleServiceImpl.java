@@ -1,0 +1,265 @@
+package com.ruoyi.system.service.impl;
+
+import com.ruoyi.system.domain.stock.Stock;
+import com.ruoyi.system.domain.stock.StockDailyQuote;
+import com.ruoyi.system.domain.stock.StockIndustryStrength;
+import com.ruoyi.system.domain.stock.StockStyleRotation;
+import com.ruoyi.system.mapper.StockCycleMapper;
+import com.ruoyi.system.mapper.StockDailyQuoteMapper;
+import com.ruoyi.system.mapper.StockMapper;
+import com.ruoyi.system.service.IStockCycleService;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Service;
+
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.Date;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 周期层：风格轮动（大小盘/价值成长）+ 行业景气。
+ *
+ * 风格轮动：按流通市值分大盘(≥阈值)/小盘(<阈值)，按 PE 分价值(0<PE<阈值)/成长(PE>阈值)，
+ *   统计近 N 日「小盘-大盘」「成长-价值」累计相对强弱。
+ * 行业景气：按申万一级行业归集，行业景气度 = 成分股近 N 日累计涨跌幅均值，排序并标注周期行业。
+ */
+@Service
+public class StockCycleServiceImpl implements IStockCycleService
+{
+    private static final Logger log = LoggerFactory.getLogger(StockCycleServiceImpl.class);
+
+    private static final String[] CYCLICAL_KEYWORDS = {
+            "煤炭", "石油石化", "有色金属", "钢铁", "基础化工", "建筑材料",
+            "机械设备", "公用事业", "交通运输", "银行", "非银金融", "房地产", "农林牧渔"
+    };
+
+    @Autowired
+    private StockDailyQuoteMapper stockDailyQuoteMapper;
+
+    @Autowired
+    private StockMapper stockMapper;
+
+    @Autowired
+    private StockCycleMapper stockCycleMapper;
+
+    /** 观察窗口交易日数 */
+    @Value("${stock.cycle.window-days:20}")
+    private int windowDays;
+
+    /** 大盘流通市值阈值（亿） */
+    @Value("${stock.cycle.large-cap:200}")
+    private double largeCap;
+
+    /** 小盘流通市值阈值（亿） */
+    @Value("${stock.cycle.small-cap:50}")
+    private double smallCap;
+
+    /** 价值 PE 阈值（0<PE<valuePe 视为价值） */
+    @Value("${stock.cycle.value-pe:20}")
+    private double valuePe;
+
+    /** 成长 PE 阈值（PE>growthPe 视为成长） */
+    @Value("${stock.cycle.growth-pe:40}")
+    private double growthPe;
+
+    @Override
+    public void analyze()
+    {
+        List<Date> dates = stockDailyQuoteMapper.selectRecentTradeDates(windowDays);
+        if (dates == null || dates.size() < 5)
+        {
+            log.warn("周期分析：可用行情快照交易日不足，跳过");
+            return;
+        }
+        LocalDate dataDate = new java.sql.Date(dates.get(0).getTime()).toLocalDate();
+        List<StockDailyQuote> quotes = stockDailyQuoteMapper.selectByTradeDates(dates);
+        if (quotes == null || quotes.isEmpty())
+        {
+            log.warn("周期分析：{} 无行情快照，跳过", dataDate);
+            return;
+        }
+
+        StockStyleRotation style = computeStyle(dataDate, quotes);
+        stockCycleMapper.upsertStyle(style);
+        log.info("周期分析：{} 风格 {} + {}", dataDate, style.getSizeStyle(), style.getValueStyle());
+
+        Map<String, String> industryOf = loadIndustryMap();
+        List<StockIndustryStrength> industries = computeIndustries(dataDate, quotes, industryOf);
+        for (StockIndustryStrength ind : industries)
+        {
+            stockCycleMapper.upsertIndustry(ind);
+        }
+        log.info("周期分析：{} 行业 {} 个（周期行业 {} 个）", dataDate, industries.size(),
+                industries.stream().filter(i -> i.getIsCyclical() != null && i.getIsCyclical() == 1).count());
+    }
+
+    @Override
+    public StockStyleRotation getLatestStyle()
+    {
+        return stockCycleMapper.selectLatestStyle();
+    }
+
+    @Override
+    public List<StockIndustryStrength> getLatestIndustries()
+    {
+        StockStyleRotation style = stockCycleMapper.selectLatestStyle();
+        if (style == null || style.getTradeDate() == null)
+        {
+            return Collections.emptyList();
+        }
+        return stockCycleMapper.selectIndustriesByDate(style.getTradeDate());
+    }
+
+    /** 风格轮动：近 N 日「小盘-大盘」「成长-价值」累计相对强弱 */
+    private StockStyleRotation computeStyle(LocalDate dataDate, List<StockDailyQuote> quotes)
+    {
+        Map<String, List<StockDailyQuote>> byDate = new HashMap<>();
+        for (StockDailyQuote q : quotes)
+        {
+            if (q.getTradeDate() == null)
+            {
+                continue;
+            }
+            String d = new java.sql.Date(q.getTradeDate().getTime()).toLocalDate().toString();
+            byDate.computeIfAbsent(d, k -> new ArrayList<>()).add(q);
+        }
+
+        double sizeRS = 0;
+        double valueRS = 0;
+        for (List<StockDailyQuote> dayQuotes : byDate.values())
+        {
+            double largeSum = 0, largeN = 0, smallSum = 0, smallN = 0;
+            double valueSum = 0, valueN = 0, growthSum = 0, growthN = 0;
+            for (StockDailyQuote q : dayQuotes)
+            {
+                double chg = q.getChangeRate() == null ? 0 : q.getChangeRate().doubleValue();
+                double cap = q.getCircMarketCap() == null ? 0 : q.getCircMarketCap().doubleValue();
+                double pe = q.getPeRatio() == null ? 0 : q.getPeRatio().doubleValue();
+                if (cap >= largeCap)
+                {
+                    largeSum += chg;
+                    largeN++;
+                }
+                else if (cap < smallCap)
+                {
+                    smallSum += chg;
+                    smallN++;
+                }
+                if (pe > 0 && pe < valuePe)
+                {
+                    valueSum += chg;
+                    valueN++;
+                }
+                else if (pe > growthPe)
+                {
+                    growthSum += chg;
+                    growthN++;
+                }
+            }
+            sizeRS += (smallN > 0 ? smallSum / smallN : 0) - (largeN > 0 ? largeSum / largeN : 0);
+            valueRS += (growthN > 0 ? growthSum / growthN : 0) - (valueN > 0 ? valueSum / valueN : 0);
+        }
+
+        StockStyleRotation s = new StockStyleRotation();
+        s.setTradeDate(java.sql.Date.valueOf(dataDate));
+        s.setSizeStyle(sizeRS >= 0 ? "小盘" : "大盘");
+        s.setSizeRs(BigDecimal.valueOf(sizeRS).setScale(4, RoundingMode.HALF_UP));
+        s.setValueStyle(valueRS >= 0 ? "成长" : "价值");
+        s.setValueRs(BigDecimal.valueOf(valueRS).setScale(4, RoundingMode.HALF_UP));
+        s.setReason(String.format("近%d日 小盘-大盘累计 %.2f%%；成长-价值累计 %.2f%%", windowDays, sizeRS, valueRS));
+        return s;
+    }
+
+    /** 行业景气：成分股近 N 日累计涨跌幅均值，排序并标注周期行业 */
+    private List<StockIndustryStrength> computeIndustries(LocalDate dataDate, List<StockDailyQuote> quotes,
+                                                          Map<String, String> industryOf)
+    {
+        Map<String, Double> cum = new HashMap<>();
+        for (StockDailyQuote q : quotes)
+        {
+            if (q.getStockCode() == null)
+            {
+                continue;
+            }
+            double chg = q.getChangeRate() == null ? 0 : q.getChangeRate().doubleValue();
+            cum.merge(q.getStockCode(), chg, Double::sum);
+        }
+
+        Map<String, Double> indSum = new HashMap<>();
+        Map<String, Integer> indN = new HashMap<>();
+        for (Map.Entry<String, Double> e : cum.entrySet())
+        {
+            String ind = industryOf.get(e.getKey());
+            if (ind == null || ind.isEmpty())
+            {
+                continue;
+            }
+            indSum.merge(ind, e.getValue(), Double::sum);
+            indN.merge(ind, 1, Integer::sum);
+        }
+
+        List<StockIndustryStrength> list = new ArrayList<>();
+        for (Map.Entry<String, Double> e : indSum.entrySet())
+        {
+            String ind = e.getKey();
+            int n = indN.get(ind);
+            double avg = n > 0 ? e.getValue() / n : 0;
+            StockIndustryStrength s = new StockIndustryStrength();
+            s.setTradeDate(java.sql.Date.valueOf(dataDate));
+            s.setIndustry(ind);
+            s.setStrength(BigDecimal.valueOf(avg).setScale(4, RoundingMode.HALF_UP));
+            s.setStockCount(n);
+            s.setIsCyclical(isCyclical(ind) ? 1 : 0);
+            list.add(s);
+        }
+
+        list.sort((a, b) -> b.getStrength().compareTo(a.getStrength()));
+        for (int i = 0; i < list.size(); i++)
+        {
+            list.get(i).setRankNo(i + 1);
+        }
+        return list;
+    }
+
+    private Map<String, String> loadIndustryMap()
+    {
+        Map<String, String> map = new HashMap<>();
+        List<Stock> stocks = stockMapper.selectStocksByMarkets(Arrays.asList("SH", "SZ"));
+        if (stocks != null)
+        {
+            for (Stock s : stocks)
+            {
+                if (s.getStockCode() != null && s.getIndustry() != null && !s.getIndustry().isEmpty())
+                {
+                    map.put(s.getStockCode(), s.getIndustry());
+                }
+            }
+        }
+        return map;
+    }
+
+    private boolean isCyclical(String industry)
+    {
+        if (industry == null)
+        {
+            return false;
+        }
+        for (String kw : CYCLICAL_KEYWORDS)
+        {
+            if (industry.contains(kw))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+}

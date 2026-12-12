@@ -175,26 +175,4 @@
         order by d asc
     </select>
 
-    <select id="selectDistinctMinuteDates" resultType="java.lang.String">
-        select d from (
-            select distinct date_format(date(trade_time), '%Y-%m-%d') as d
-            from stock_kline
-            where kline_type = 'm5'
-              and date(trade_time) between #{startDate} and #{endDate}
-        ) t
-        order by d asc
-    </select>
-
-    <select id="selectMaxMinuteTime" resultType="java.util.Map">
-        select stock_code as stockCode,
-               max(trade_time) as maxTime
-        from stock_kline
-        where kline_type = #{klineType}
-        and stock_code in
-        <foreach collection="stockCodes" item="code" open="(" separator="," close=")">
-            #{code}
-        </foreach>
-        group by stock_code
-    </select>
-
 </mapper>
