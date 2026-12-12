@@ -120,6 +120,60 @@ public class StockCycleServiceImpl implements IStockCycleService
         return stockCycleMapper.selectIndustriesByDate(style.getTradeDate());
     }
 
+    @Override
+    public List<Map<String, Object>> getIndustryTrend(String industry, int days)
+    {
+        List<Date> dates = stockDailyQuoteMapper.selectRecentTradeDates(days);
+        if (dates == null || dates.isEmpty())
+        {
+            return Collections.emptyList();
+        }
+        List<StockDailyQuote> quotes = stockDailyQuoteMapper.selectByTradeDates(dates);
+        Map<String, String> industryOf = loadIndustryMap();
+
+        Map<String, List<Double>> byDate = new HashMap<>();
+        for (StockDailyQuote q : quotes)
+        {
+            if (q.getStockCode() == null || q.getTradeDate() == null)
+            {
+                continue;
+            }
+            String ind = industryOf.get(q.getStockCode());
+            if (ind == null || !ind.equals(industry))
+            {
+                continue;
+            }
+            String d = new java.sql.Date(q.getTradeDate().getTime()).toLocalDate().toString();
+            byDate.computeIfAbsent(d, k -> new ArrayList<>()).add(
+                    q.getChangeRate() == null ? 0 : q.getChangeRate().doubleValue());
+        }
+
+        List<Map<String, Object>> result = new ArrayList<>();
+        double cumulative = 0;
+        for (Date date : dates)
+        {
+            String d = new java.sql.Date(date.getTime()).toLocalDate().toString();
+            List<Double> values = byDate.get(d);
+            if (values == null || values.isEmpty())
+            {
+                continue;
+            }
+            double sum = 0;
+            for (Double v : values)
+            {
+                sum += v;
+            }
+            double avg = sum / values.size();
+            cumulative += avg;
+            Map<String, Object> row = new HashMap<>();
+            row.put("date", d);
+            row.put("avgChange", BigDecimal.valueOf(avg).setScale(4, RoundingMode.HALF_UP));
+            row.put("cumulative", BigDecimal.valueOf(cumulative).setScale(4, RoundingMode.HALF_UP));
+            result.add(row);
+        }
+        return result;
+    }
+
     /** 风格：当天「小盘-大盘」「成长-价值」相对强弱（感知当天市场偏好，不做跨日预测） */
     private StockStyleRotation computeStyle(LocalDate dataDate, List<StockDailyQuote> quotes)
     {

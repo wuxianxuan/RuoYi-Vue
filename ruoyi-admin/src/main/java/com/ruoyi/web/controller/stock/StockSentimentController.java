@@ -50,6 +50,16 @@ public class StockSentimentController extends BaseController
     }
 
     /**
+     * 某行业近 N 个交易日的趋势（每日平均涨跌幅 + 累计涨幅）。
+     */
+    @GetMapping("/industry-trend")
+    public AjaxResult industryTrend(@RequestParam String industry,
+                                    @RequestParam(defaultValue = "30") int days)
+    {
+        return success(stockCycleService.getIndustryTrend(industry, days));
+    }
+
+    /**
      * 最近一个交易日的环境档位（周期层）。
      */
     @GetMapping("/regime")
