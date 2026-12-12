@@ -13,6 +13,8 @@ public interface StockCycleMapper
 
     int upsertIndustry(StockIndustryStrength industry);
 
+    int deleteIndustriesByDate(@Param("tradeDate") Date tradeDate);
+
     StockStyleRotation selectLatestStyle();
 
     List<StockIndustryStrength> selectIndustriesByDate(@Param("tradeDate") Date tradeDate);

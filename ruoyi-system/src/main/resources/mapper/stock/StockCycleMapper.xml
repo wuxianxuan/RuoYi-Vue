@@ -57,6 +57,10 @@
             update_time = sysdate()
     </insert>
 
+    <delete id="deleteIndustriesByDate">
+        delete from stock_industry_strength where trade_date = #{tradeDate}
+    </delete>
+
     <select id="selectLatestStyle" resultMap="StockStyleRotationResult">
         select id, trade_date, size_style, size_rs, value_style, value_rs, reason, create_time, update_time
         from stock_style_rotation

@@ -94,6 +94,7 @@ public class StockCycleServiceImpl implements IStockCycleService
 
         Map<String, String> industryOf = loadIndustryMap();
         List<StockIndustryStrength> industries = computeIndustries(dataDate, quotes, industryOf);
+        stockCycleMapper.deleteIndustriesByDate(java.sql.Date.valueOf(dataDate));
         for (StockIndustryStrength ind : industries)
         {
             stockCycleMapper.upsertIndustry(ind);

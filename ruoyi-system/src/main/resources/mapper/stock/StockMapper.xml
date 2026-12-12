@@ -45,7 +45,7 @@
     </sql>
 
     <select id="selectStockList" parameterType="Stock" resultMap="StockResult">
-        select s.id, s.stock_code, s.stock_name, s.market,
+        select s.id, s.stock_code, s.stock_name, s.market, s.industry,
         s.pe_ratio, s.circ_market_cap,
         s.current_price, s.change_rate, s.price_change, s.speed,
         s.turnover_rate, s.volume_ratio, s.amplitude,
@@ -74,6 +74,7 @@
                 )
             </if>
             <if test="market != null  and market != ''"> and s.market = #{market}</if>
+            <if test="industry != null  and industry != ''"> and s.industry = #{industry}</if>
             <if test="groupIds != null and groupIds.length > 0">
                 and EXISTS (
                     select 1 from stock_group_stock sgs
