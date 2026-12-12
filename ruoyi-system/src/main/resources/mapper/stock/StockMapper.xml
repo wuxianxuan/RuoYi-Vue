@@ -75,6 +75,12 @@
             </if>
             <if test="market != null  and market != ''"> and s.market = #{market}</if>
             <if test="industry != null  and industry != ''"> and s.industry = #{industry}</if>
+            <if test="lastLimitUpStartDate != null and lastLimitUpStartDate != ''">
+                and s.last_limit_up_date &gt;= #{lastLimitUpStartDate}
+            </if>
+            <if test="lastLimitUpEndDate != null and lastLimitUpEndDate != ''">
+                and s.last_limit_up_date &lt;= #{lastLimitUpEndDate}
+            </if>
             <if test="groupIds != null and groupIds.length > 0">
                 and EXISTS (
                     select 1 from stock_group_stock sgs

@@ -143,6 +143,12 @@ public class Stock extends BaseEntity
     /** 成交额上限筛选参数（非持久化） */
     private BigDecimal maxTurnoverAmount;
 
+    /** 最近一次涨停日期下限（非持久化，筛选参数） */
+    private String lastLimitUpStartDate;
+
+    /** 最近一次涨停日期上限（非持久化，筛选参数） */
+    private String lastLimitUpEndDate;
+
     public void setId(Long id)
     {
         this.id = id;
@@ -335,6 +341,12 @@ public class Stock extends BaseEntity
 
     public BigDecimal getMaxTurnoverAmount() { return maxTurnoverAmount; }
     public void setMaxTurnoverAmount(BigDecimal maxTurnoverAmount) { this.maxTurnoverAmount = maxTurnoverAmount; }
+
+    public String getLastLimitUpStartDate() { return lastLimitUpStartDate; }
+    public void setLastLimitUpStartDate(String lastLimitUpStartDate) { this.lastLimitUpStartDate = lastLimitUpStartDate; }
+
+    public String getLastLimitUpEndDate() { return lastLimitUpEndDate; }
+    public void setLastLimitUpEndDate(String lastLimitUpEndDate) { this.lastLimitUpEndDate = lastLimitUpEndDate; }
 
     @Override
     public String toString() {
