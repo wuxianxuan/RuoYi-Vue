@@ -7,6 +7,7 @@ import com.ruoyi.system.domain.stock.StockIntradayRecommend;
 import com.ruoyi.system.domain.stock.StockKline;
 import com.ruoyi.system.domain.stock.StockThemeLine;
 import com.ruoyi.system.mapper.StockDailyQuoteMapper;
+import com.ruoyi.system.mapper.StockGroupMapper;
 import com.ruoyi.system.mapper.StockKlineMapper;
 import com.ruoyi.system.service.IStockGroupService;
 import com.ruoyi.system.service.IStockIntradayRecommendService;
@@ -30,14 +31,14 @@ import java.util.stream.Collectors;
 /**
  * 盘中定时推荐实现。
  *
- * 流程：主线情绪榜 Top N → 按板块名匹配用户维护的「热门板块概念」分组 → 取分组成分股
+ * 流程：主线情绪榜 Top N → 按板块名精确匹配用户维护的「热门板块概念」分组 → 取分组成分股
  *      → 6 日趋势四条件筛选（全部满足才推荐）→ 输出（当天涨幅 + 6 日累计涨幅）。
  *
- * 6 日窗口定义：取最近 7 个交易日收盘 K[0]..K[6]（K[6]=最新交易日，盘中为昨日，因为当日日K未生成）：
- *   - 涨多跌少：6 个日涨跌（K[i] vs K[i-1], i=1..6）上涨天数 > 下跌天数
- *   - 累计涨幅：K[6]/K[0]-1 ≥ 10%
+ * 6 日窗口定义（含当天）：P[0]..P[6]，P[0..5]=最近 6 个交易日收盘（P[5]=昨日），P[6]=当天实时现价：
+ *   - 涨多跌少：6 个日涨跌（P[i] vs P[i-1], i=1..6）上涨天数 > 下跌天数
+ *   - 累计涨幅：P[6]/P[0]-1 ≥ 10%
  *   - 单日跌幅：6 个日涨跌中最差 ≥ -3%
- *   - 节点递增：3 个「2 日节点」收盘均价严格递增 (K1+K2)/2 < (K3+K4)/2 < (K5+K6)/2
+ *   - 节点递增：3 个「2 日节点」收盘均价严格递增 (P1+P2)/2 < (P3+P4)/2 < (P5+P6)/2
  */
 @Service
 public class StockIntradayRecommendServiceImpl implements IStockIntradayRecommendService
@@ -46,6 +47,9 @@ public class StockIntradayRecommendServiceImpl implements IStockIntradayRecommen
 
     @Autowired
     private IStockGroupService stockGroupService;
+
+    @Autowired
+    private StockGroupMapper stockGroupMapper;
 
     @Autowired
     private StockKlineMapper klineMapper;
@@ -83,36 +87,34 @@ public class StockIntradayRecommendServiceImpl implements IStockIntradayRecommen
         {
             return null;
         }
-        // 1) 匹配用户维护的分组（按板块名）
-        StockGroup filter = new StockGroup();
-        filter.setGroupName(theme.getPlateName());
-        List<StockGroup> groups = stockGroupService.selectGroupList(filter);
-        if (groups == null || groups.isEmpty())
+        // 1) 精确匹配用户维护的分组（按板块名）
+        StockGroup group = stockGroupMapper.selectGroupByName(theme.getPlateName());
+        if (group == null)
         {
             return null;
         }
-        List<Stock> stocks = stockGroupService.selectStocksByGroupId(groups.get(0).getId());
+        List<Stock> stocks = stockGroupService.selectStocksByGroupId(group.getId());
         if (stocks == null || stocks.isEmpty())
         {
             return null;
         }
 
-        // 2) 当天涨跌幅（盘中实时）
-        Map<String, BigDecimal> todayChange = new HashMap<>();
+        // 2) 当天实时行情（现价 + 涨跌幅）
+        Map<String, StockDailyQuote> todayMap = new HashMap<>();
         List<StockDailyQuote> todayQuotes = stockDailyQuoteMapper.selectByTradeDates(
                 Collections.singletonList(java.sql.Date.valueOf(dataDate)));
         if (todayQuotes != null)
         {
             for (StockDailyQuote q : todayQuotes)
             {
-                if (q.getStockCode() != null && q.getChangeRate() != null)
+                if (q.getStockCode() != null)
                 {
-                    todayChange.put(q.getStockCode(), q.getChangeRate());
+                    todayMap.put(q.getStockCode(), q);
                 }
             }
         }
 
-        // 3) 批量 6 日日K
+        // 3) 批量 6 个历史交易日日K
         List<String> codes = stocks.stream().map(Stock::getStockCode)
                 .filter(Objects::nonNull).distinct().collect(Collectors.toList());
         Map<String, List<StockKline>> klineByCode = new HashMap<>();
@@ -138,8 +140,15 @@ public class StockIntradayRecommendServiceImpl implements IStockIntradayRecommen
             {
                 continue;
             }
+            StockDailyQuote tq = todayMap.get(code);
+            if (tq == null || tq.getCurrentPrice() == null || tq.getCurrentPrice().doubleValue() <= 0)
+            {
+                continue;
+            }
+            double todayPrice = tq.getCurrentPrice().doubleValue();
+
             List<StockKline> kl = klineByCode.get(code);
-            if (kl == null || kl.size() < 7)
+            if (kl == null || kl.size() < 6)
             {
                 continue;
             }
@@ -147,11 +156,12 @@ public class StockIntradayRecommendServiceImpl implements IStockIntradayRecommen
 
             int size = kl.size();
             double[] c = new double[7];
-            for (int j = 0; j < 7; j++)
+            for (int j = 0; j < 6; j++)
             {
-                StockKline k = kl.get(size - 7 + j);
+                StockKline k = kl.get(size - 6 + j);
                 c[j] = k.getClosePrice() == null ? 0 : k.getClosePrice().doubleValue();
             }
+            c[6] = todayPrice;
             if (c[0] <= 0)
             {
                 continue;
@@ -196,7 +206,7 @@ public class StockIntradayRecommendServiceImpl implements IStockIntradayRecommen
             StockIntradayRecommend.RecStock rs = new StockIntradayRecommend.RecStock();
             rs.setStockCode(code);
             rs.setStockName(s.getStockName());
-            rs.setTodayChange(todayChange.get(code));
+            rs.setTodayChange(tq.getChangeRate());
             rs.setCum6Change(BigDecimal.valueOf(cum6 * 100).setScale(2, RoundingMode.HALF_UP));
             recStocks.add(rs);
         }

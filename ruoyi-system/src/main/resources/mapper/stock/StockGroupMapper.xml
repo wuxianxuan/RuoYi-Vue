@@ -34,6 +34,13 @@
         where id = #{id}
     </select>
 
+    <select id="selectGroupByName" parameterType="String" resultMap="StockGroupResult">
+        <include refid="selectGroupVo"/>
+        where group_name = #{groupName}
+        order by id asc
+        limit 1
+    </select>
+
     <insert id="insertGroup" parameterType="StockGroup" useGeneratedKeys="true" keyProperty="id">
         insert into stock_group (
         <if test="groupName != null and groupName != ''">group_name,</if>

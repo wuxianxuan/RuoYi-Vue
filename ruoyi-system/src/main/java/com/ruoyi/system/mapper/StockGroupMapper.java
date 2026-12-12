@@ -11,6 +11,11 @@ public interface StockGroupMapper {
 
     public List<StockGroup> selectGroupList(StockGroup stockGroup);
 
+    /**
+     * 按分组名称精确查询（盘中推荐按题材名匹配分组用）
+     */
+    public StockGroup selectGroupByName(@Param("groupName") String groupName);
+
     public int insertGroup(StockGroup stockGroup);
 
     public int updateGroup(StockGroup stockGroup);
