@@ -143,7 +143,7 @@ public class StockCycleServiceImpl implements IStockCycleService
             for (StockDailyQuote q : dayQuotes)
             {
                 double chg = q.getChangeRate() == null ? 0 : q.getChangeRate().doubleValue();
-                double cap = q.getCircMarketCap() == null ? 0 : q.getCircMarketCap().doubleValue();
+                double cap = q.getCircMarketCap() == null ? 0 : q.getCircMarketCap().doubleValue() / 100000000.0; // 流通市值 元→亿
                 double pe = q.getPeRatio() == null ? 0 : q.getPeRatio().doubleValue();
                 if (cap >= largeCap)
                 {
