@@ -104,11 +104,28 @@ public class StockSentimentServiceImpl implements IStockSentimentService
         log.info("情绪分析：{} 主线题材 {} 个", dataDate, lines.size());
 
         // 2) 情绪周期阶段
-        StockMarketSentiment sentiment = buildSentiment(dataDate, records);
+        StockMarketSentiment sentiment = buildSentiment(dataDate, records, recentRecords);
         stockSentimentMapper.upsertSentiment(sentiment);
         log.info("情绪分析：{} 情绪阶段 {}（涨停 {} 家，最高 {} 板，昨日涨停今日均涨幅 {}%）",
                 dataDate, StockMarketSentiment.labelOf(sentiment.getStage()),
                 sentiment.getLimitUpCount(), sentiment.getMaxBoard(), sentiment.getPrevLimitUpPerf());
+    }
+
+    @Override
+    public Map<String, Object> analyzeIntraday(LocalDate dataDate, List<StockLimitUpRecord> todayRecords)
+    {
+        Map<String, Object> result = new HashMap<>();
+        List<StockLimitUpRecord> history = loadRecentRecords(dataDate, THEME_SUSTAIN_DAYS);
+        List<StockLimitUpRecord> recentRecords = new ArrayList<>();
+        if (history != null)
+        {
+            recentRecords.addAll(history);
+        }
+        List<StockLimitUpRecord> today = todayRecords == null ? new ArrayList<>() : todayRecords;
+        recentRecords.addAll(today);
+        result.put("themes", buildThemeLines(dataDate, recentRecords));
+        result.put("sentiment", buildSentiment(dataDate, today, recentRecords));
+        return result;
     }
 
     @Override
@@ -243,7 +260,8 @@ public class StockSentimentServiceImpl implements IStockSentimentService
     }
 
     /** 情绪周期阶段判定（用 5 日滚动口径） */
-    private StockMarketSentiment buildSentiment(LocalDate dataDate, List<StockLimitUpRecord> records)
+    private StockMarketSentiment buildSentiment(LocalDate dataDate, List<StockLimitUpRecord> records,
+                                                List<StockLimitUpRecord> recentRecords)
     {
         int limitUpCount = records.size();
         int maxBoard = 0;
@@ -253,7 +271,7 @@ public class StockSentimentServiceImpl implements IStockSentimentService
         }
         Double prevPerf = computePrevLimitUpPerf(dataDate);
 
-        int[] m5 = computeFiveDayMetrics(dataDate, records);
+        int[] m5 = computeFiveDayMetrics(recentRecords);
         int limitUpCount5d = m5[0];
         int maxBoard5d = m5[1];
         Double prevPerf5d = computePrevPerf5d(dataDate);
@@ -290,61 +308,37 @@ public class StockSentimentServiceImpl implements IStockSentimentService
         return sentiment;
     }
 
-    /** 近5个交易日的平均涨停家数 + 最高连板 */
-    private int[] computeFiveDayMetrics(LocalDate dataDate, List<StockLimitUpRecord> todayRecords)
+    /** 从给定涨停记录按日聚合：平均涨停家数 + 最高连板（近 N 日口径） */
+    private int[] computeFiveDayMetrics(List<StockLimitUpRecord> recentRecords)
     {
-        List<String> dayStrs = stockKlineMapper.selectDistinctTradeDates(
-                dataDate.minusDays(25).toString(), dataDate.toString());
-        if (dayStrs == null || dayStrs.size() < 2)
-        {
-            int mb = 0;
-            for (StockLimitUpRecord r : todayRecords)
-            {
-                mb = Math.max(mb, parseBoardCount(r.getUpNum()));
-            }
-            return new int[]{todayRecords.size(), mb};
-        }
-        List<String> last5 = new ArrayList<>();
-        for (int i = Math.max(0, dayStrs.size() - 5); i < dayStrs.size(); i++)
-        {
-            last5.add(dayStrs.get(i));
-        }
-        List<StockLimitUpRecord> range = stockLimitUpRecordMapper.selectByTradeDateRange(
-                last5.get(0), last5.get(last5.size() - 1));
         Map<String, int[]> byDate = new HashMap<>();
-        if (range != null)
+        for (StockLimitUpRecord r : recentRecords)
         {
-            for (StockLimitUpRecord r : range)
+            if (r.getTradeDate() == null)
             {
-                if (r.getTradeDate() == null)
-                {
-                    continue;
-                }
-                String d = new java.sql.Date(r.getTradeDate().getTime()).toLocalDate().toString();
-                int board = parseBoardCount(r.getUpNum());
-                int[] v = byDate.get(d);
-                if (v == null)
-                {
-                    v = new int[]{0, 0};
-                    byDate.put(d, v);
-                }
-                v[0]++;
-                v[1] = Math.max(v[1], board);
+                continue;
             }
+            String d = new java.sql.Date(r.getTradeDate().getTime()).toLocalDate().toString();
+            int board = parseBoardCount(r.getUpNum());
+            int[] v = byDate.get(d);
+            if (v == null)
+            {
+                v = new int[]{0, 0};
+                byDate.put(d, v);
+            }
+            v[0]++;
+            v[1] = Math.max(v[1], board);
         }
         int sumCount = 0;
-        int maxBoard5d = 0;
-        for (String d : last5)
+        int maxBoard = 0;
+        int days = byDate.size();
+        for (int[] v : byDate.values())
         {
-            int[] v = byDate.get(d);
-            if (v != null)
-            {
-                sumCount += v[0];
-                maxBoard5d = Math.max(maxBoard5d, v[1]);
-            }
+            sumCount += v[0];
+            maxBoard = Math.max(maxBoard, v[1]);
         }
-        int avgCount = last5.isEmpty() ? todayRecords.size() : (int) Math.round((double) sumCount / last5.size());
-        return new int[]{avgCount, maxBoard5d};
+        int avgCount = days == 0 ? 0 : (int) Math.round((double) sumCount / days);
+        return new int[]{avgCount, maxBoard};
     }
 
     /** 近5个交易日平均赚钱效应（每日「昨日涨停今日表现」取均值） */
