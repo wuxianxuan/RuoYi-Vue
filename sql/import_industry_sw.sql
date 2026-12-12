@@ -1,4 +1,5 @@
--- 申万一级行业导入（覆盖，北交所无申万的保留原证监会门类）
+-- 重置沪深行业为空，再写入申万一级（不保留证监会门类兜底）
+update stock set industry = NULL where market in ('SH','SZ');
 update stock set industry='银行' where stock_code='000001';
 update stock set industry='商贸零售' where stock_code='000007';
 update stock set industry='电力设备' where stock_code='000009';

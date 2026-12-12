@@ -36,8 +36,8 @@ def main():
     # 3. 刷新申万一级行业
     run([NODE, BASE + r'\tools\crawl\crawl_sw.js'])
 
-    # 4. 生成申万导入 SQL
-    run([PY, BASE + r'\tools\gen_sw_sql.py'])
+    # 4. 生成申万导入 SQL（先清空沪深再写申万，不保留证监会门类）
+    run([PY, BASE + r'\tools\gen_sw_sql2.py'])
 
     # 5. docker 导入
     run(['docker', 'cp', BASE + r'\sql\import_industry_sw.sql', 'mysql-db:/tmp/import_sw.sql'])
