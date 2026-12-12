@@ -22,8 +22,10 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 周期层：风格轮动（大小盘/价值成长）+ 行业景气。
@@ -55,13 +57,13 @@ public class StockCycleServiceImpl implements IStockCycleService
     @Value("${stock.cycle.window-days:20}")
     private int windowDays;
 
-    /** 大盘流通市值阈值（亿） */
-    @Value("${stock.cycle.large-cap:200}")
-    private double largeCap;
+    /** 大盘：流通市值排名前 N（≈沪深300） */
+    @Value("${stock.cycle.large-rank:300}")
+    private int largeRank;
 
-    /** 小盘流通市值阈值（亿） */
-    @Value("${stock.cycle.small-cap:50}")
-    private double smallCap;
+    /** 小盘：流通市值排名 N 名之后（≈中证1000/2000） */
+    @Value("${stock.cycle.small-rank:1000}")
+    private int smallRank;
 
     /** 价值 PE 阈值（0<PE<valuePe 视为价值） */
     @Value("${stock.cycle.value-pe:20}")
@@ -174,12 +176,12 @@ public class StockCycleServiceImpl implements IStockCycleService
         return result;
     }
 
-    /** 风格：当天「小盘-大盘」「成长-价值」相对强弱（感知当天市场偏好，不做跨日预测） */
+    /** 风格：当天「小盘-大盘」「成长-价值」相对强弱（按流通市值排名分档，感知当天市场偏好） */
     private StockStyleRotation computeStyle(LocalDate dataDate, List<StockDailyQuote> quotes)
     {
         String dataDateStr = dataDate.toString();
-        double largeSum = 0, largeN = 0, smallSum = 0, smallN = 0;
-        double valueSum = 0, valueN = 0, growthSum = 0, growthN = 0;
+        // 1) 当天行情，按流通市值降序排名分档
+        List<StockDailyQuote> dayQuotes = new ArrayList<>();
         for (StockDailyQuote q : quotes)
         {
             if (q.getTradeDate() == null)
@@ -187,19 +189,48 @@ public class StockCycleServiceImpl implements IStockCycleService
                 continue;
             }
             String d = new java.sql.Date(q.getTradeDate().getTime()).toLocalDate().toString();
-            if (!d.equals(dataDateStr))
+            if (d.equals(dataDateStr))
+            {
+                dayQuotes.add(q);
+            }
+        }
+        List<StockDailyQuote> sorted = new ArrayList<>(dayQuotes);
+        sorted.sort((a, b) -> Double.compare(
+                b.getCircMarketCap() == null ? 0 : b.getCircMarketCap().doubleValue(),
+                a.getCircMarketCap() == null ? 0 : a.getCircMarketCap().doubleValue()));
+
+        Set<String> largeCodes = new HashSet<>();
+        Set<String> smallCodes = new HashSet<>();
+        for (int i = 0; i < sorted.size(); i++)
+        {
+            String code = sorted.get(i).getStockCode();
+            if (code == null)
             {
                 continue;
             }
+            if (i < largeRank)
+            {
+                largeCodes.add(code);
+            }
+            if (i >= smallRank)
+            {
+                smallCodes.add(code);
+            }
+        }
+
+        double largeSum = 0, largeN = 0, smallSum = 0, smallN = 0;
+        double valueSum = 0, valueN = 0, growthSum = 0, growthN = 0;
+        for (StockDailyQuote q : dayQuotes)
+        {
             double chg = q.getChangeRate() == null ? 0 : q.getChangeRate().doubleValue();
-            double cap = q.getCircMarketCap() == null ? 0 : q.getCircMarketCap().doubleValue() / 100000000.0; // 流通市值 元→亿
             double pe = q.getPeRatio() == null ? 0 : q.getPeRatio().doubleValue();
-            if (cap >= largeCap)
+            String code = q.getStockCode();
+            if (largeCodes.contains(code))
             {
                 largeSum += chg;
                 largeN++;
             }
-            else if (cap < smallCap)
+            else if (smallCodes.contains(code))
             {
                 smallSum += chg;
                 smallN++;
