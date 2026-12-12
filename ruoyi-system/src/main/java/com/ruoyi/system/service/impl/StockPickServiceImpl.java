@@ -1,5 +1,6 @@
 package com.ruoyi.system.service.impl;
 
+import com.ruoyi.system.domain.stock.StockDailyQuote;
 import com.ruoyi.system.domain.stock.StockGroup;
 import com.ruoyi.system.domain.stock.StockGroupMember;
 import com.ruoyi.system.domain.stock.StockKline;
@@ -8,6 +9,7 @@ import com.ruoyi.system.domain.stock.StockMarketRegime;
 import com.ruoyi.system.domain.stock.StockMarketSentiment;
 import com.ruoyi.system.domain.stock.StockPick;
 import com.ruoyi.system.domain.stock.StockThemeLine;
+import com.ruoyi.system.mapper.StockDailyQuoteMapper;
 import com.ruoyi.system.mapper.StockGroupMapper;
 import com.ruoyi.system.mapper.StockKlineMapper;
 import com.ruoyi.system.mapper.StockLimitUpRecordMapper;
@@ -30,9 +32,11 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 盘后选股（预期层）实现。
@@ -49,6 +53,9 @@ public class StockPickServiceImpl implements IStockPickService
 
     @Autowired
     private StockKlineMapper klineMapper;
+
+    @Autowired
+    private StockDailyQuoteMapper stockDailyQuoteMapper;
 
     @Autowired
     private StockPickMapper stockPickMapper;
@@ -76,6 +83,14 @@ public class StockPickServiceImpl implements IStockPickService
 
     @Value("${stock.pick.top-k-neutral:5}")
     private int topKNeutral;
+
+    /** 盘中选股：当日涨幅下限(%)，强势但未涨停 */
+    @Value("${stock.pick.intraday-min-change:5}")
+    private double intradayMinChange;
+
+    /** 盘中选股：当日涨幅上限(%)，达到视为涨停买不进 */
+    @Value("${stock.pick.intraday-limit-up:9.8}")
+    private double intradayLimitUpChange;
 
     @Override
     public int pick()
@@ -143,19 +158,148 @@ public class StockPickServiceImpl implements IStockPickService
         }
         Map<String, StockThemeLine> themeMap = buildThemeMap(themes);
 
-        // 候选：历史落表涨停（近 windowDays 日）+ 当日临时涨停
-        String rangeStart = dataDate.minusDays(windowDays - 1L).toString();
-        List<StockLimitUpRecord> records = new ArrayList<>();
-        List<StockLimitUpRecord> history = limitUpRecordMapper.selectByTradeDateRange(rangeStart, dataDate.toString());
-        if (history != null)
-        {
-            records.addAll(history);
-        }
+        // 1) 当日已涨停的股票（盘中封板买不进，排除）
+        Set<String> limitUpCodes = new HashSet<>();
         if (todayRecords != null)
         {
-            records.addAll(todayRecords);
+            for (StockLimitUpRecord r : todayRecords)
+            {
+                if (r.getSecuCode() != null)
+                {
+                    limitUpCodes.add(r.getSecuCode());
+                }
+            }
         }
-        return computePicks(dataDate, regime, themeMap, records);
+
+        // 2) 候选：主线内近5日涨停股（历史落表），排除当日已涨停
+        String rangeStart = dataDate.minusDays(windowDays - 1L).toString();
+        List<StockLimitUpRecord> history = limitUpRecordMapper.selectByTradeDateRange(rangeStart, dataDate.toString());
+        Map<String, Candidate> candidates = new LinkedHashMap<>();
+        if (history != null)
+        {
+            for (StockLimitUpRecord r : history)
+            {
+                if (r.getSecuCode() == null || r.getPlateSecuName() == null) continue;
+                if (limitUpCodes.contains(r.getSecuCode())) continue;
+                StockThemeLine theme = themeMap.get(r.getPlateSecuName());
+                if (theme == null) continue;
+                Candidate c = candidates.get(r.getSecuCode());
+                if (c == null)
+                {
+                    c = new Candidate();
+                    c.code = r.getSecuCode();
+                    c.name = r.getSecuName();
+                    c.plateName = r.getPlateSecuName();
+                    c.theme = theme;
+                    candidates.put(r.getSecuCode(), c);
+                }
+            }
+        }
+        if (candidates.isEmpty())
+        {
+            return Collections.emptyList();
+        }
+
+        // 3) 当日实时涨幅（筛「强势未涨停」）
+        List<String> codes = new ArrayList<>(candidates.keySet());
+        List<Date> todayDate = Collections.singletonList(java.sql.Date.valueOf(dataDate));
+        List<StockDailyQuote> todayQuotes = stockDailyQuoteMapper.selectByTradeDates(todayDate);
+        Map<String, Double> changeByCode = new HashMap<>();
+        if (todayQuotes != null)
+        {
+            for (StockDailyQuote q : todayQuotes)
+            {
+                if (q.getStockCode() != null && q.getChangeRate() != null)
+                {
+                    changeByCode.put(q.getStockCode(), q.getChangeRate().doubleValue());
+                }
+            }
+        }
+
+        // 4) 历史日K
+        String kStart = dataDate.minusDays(60L).toString();
+        List<StockKline> allKlines = klineMapper.selectKlineByCodesAndDays(codes, "D", kStart, dataDate.toString());
+        Map<String, List<StockKline>> klineByCode = new HashMap<>();
+        for (StockKline k : allKlines)
+        {
+            klineByCode.computeIfAbsent(k.getStockCode(), x -> new ArrayList<>()).add(k);
+        }
+
+        // 5) 盘中信号（趋势回踩，不用首板/突破）
+        int topK = StockMarketRegime.OFFENSE.equals(regime == null ? null : regime.getRegime())
+                ? topKOffense : topKNeutral;
+        List<StockPick> picks = new ArrayList<>();
+        for (Candidate c : candidates.values())
+        {
+            Double chg = changeByCode.get(c.code);
+            if (chg == null || chg < intradayMinChange || chg >= intradayLimitUpChange)
+            {
+                continue;
+            }
+            List<StockKline> klines = klineByCode.get(c.code);
+            if (klines == null || klines.size() < 20) continue;
+            klines.sort((a, b) -> a.getTradeTime().compareTo(b.getTradeTime()));
+
+            SignalResult sig = detectIntradaySignals(klines, chg, c.theme);
+            if (sig.signals.isEmpty()) continue;
+
+            double themeScore = c.theme.getStrengthScore() == null ? 0 : c.theme.getStrengthScore().doubleValue();
+            int sustain = c.theme.getSustainDays() == null ? 0 : c.theme.getSustainDays();
+            double score = themeScore + sustain * 3.0 + sig.signals.size() * 2.0;
+
+            StockPick p = new StockPick();
+            p.setTradeDate(java.sql.Date.valueOf(dataDate));
+            p.setStockCode(c.code);
+            p.setStockName(c.name);
+            p.setPlateName(c.plateName);
+            p.setSignalType(String.join(",", sig.signals));
+            p.setStrengthScore(BigDecimal.valueOf(score).setScale(2, RoundingMode.HALF_UP));
+            p.setStopPrice(sig.stopPrice);
+            p.setReason(sig.reason);
+            picks.add(p);
+        }
+        if (picks.isEmpty())
+        {
+            return Collections.emptyList();
+        }
+
+        picks.sort((a, b) -> b.getStrengthScore().compareTo(a.getStrengthScore()));
+        int count = Math.min(topK, picks.size());
+        List<StockPick> topPicks = picks.subList(0, count);
+        for (int i = 0; i < topPicks.size(); i++)
+        {
+            topPicks.get(i).setRankNo(i + 1);
+        }
+        return topPicks;
+    }
+
+    /** 盘中信号：趋势回踩（不用首板——已涨停买不进；不用突破——需收盘确认） */
+    private SignalResult detectIntradaySignals(List<StockKline> klines, double todayChange, StockThemeLine theme)
+    {
+        SignalResult r = new SignalResult();
+        int size = klines.size();
+        StockKline last = klines.get(size - 1);
+        double close = last.getClosePrice() == null ? 0 : last.getClosePrice().doubleValue();
+        double open = last.getOpenPrice() == null ? 0 : last.getOpenPrice().doubleValue();
+        double low = last.getLowPrice() == null ? 0 : last.getLowPrice().doubleValue();
+        double ma5 = ma(klines, 5);
+        double ma10 = ma(klines, 10);
+        double ma20 = ma(klines, 20);
+
+        // 趋势回踩：昨日均线多头 + 收阳 + 回踩不破 MA10
+        if (ma5 > ma10 && ma10 > ma20 && close > ma5 && close > open && low >= ma10 * 0.995)
+        {
+            r.signals.add("趋势回踩");
+        }
+        if (r.signals.isEmpty())
+        {
+            return r;
+        }
+        double stop = Math.max(ma10, low * 0.99);
+        r.stopPrice = BigDecimal.valueOf(stop).setScale(4, RoundingMode.HALF_UP);
+        r.reason = "当日涨幅" + fmt(todayChange) + "% MA5=" + fmt(ma5) + " MA10=" + fmt(ma10)
+                + " MA20=" + fmt(ma20) + " 题材最高板=" + (theme.getMaxBoard() == null ? "-" : theme.getMaxBoard());
+        return r;
     }
 
     /** 候选归集 → 日K加载 → 信号判断 + 打分 → 排序取 Top K（不落库） */
