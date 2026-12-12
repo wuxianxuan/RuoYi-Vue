@@ -167,16 +167,16 @@ public class StockMarketRegimeServiceImpl implements IStockMarketRegimeService
         return StockMarketRegime.CALENDAR_NEUTRAL;
     }
 
-    /** 年内周期阶段：按月映射 */
+    /** 年内周期阶段：按月映射到具体事件（让用户知道该关注什么） */
     private String cycleStageOf(int month)
     {
-        if (month == 12 || month == 1 || month == 2) return "春季躁动";
-        if (month == 3 || month == 4) return "四月决断";
-        if (month == 5 || month == 6) return "夏季蛰伏";
-        if (month == 7) return "中报行情";
-        if (month == 8) return "八月蛰伏";
-        if (month == 9 || month == 10) return "金九银十";
-        return "年末行情"; // 11月
+        if (month == 12 || month == 1 || month == 2) return "流动性宽松+两会预期+业绩真空";
+        if (month == 3 || month == 4) return "年报一季报披露·业绩验证";
+        if (month == 5 || month == 6) return "业绩空窗+年中资金紧";
+        if (month == 7) return "中报预告·超预期先涨";
+        if (month == 8) return "中报披露·暴雷高发";
+        if (month == 9 || month == 10) return "消费旺季+三季报预期";
+        return "基金排名+年报布局"; // 11月
     }
 
     /** 档位降一级（冰点到底） */

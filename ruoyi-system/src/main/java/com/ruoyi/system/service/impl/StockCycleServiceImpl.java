@@ -174,14 +174,20 @@ public class StockCycleServiceImpl implements IStockCycleService
         return s;
     }
 
-    /** 行业景气：成分股近 N 日累计涨跌幅均值，排序并标注周期行业 */
+    /** 行业景气：当天成分股平均涨跌幅，排序并标注周期行业 */
     private List<StockIndustryStrength> computeIndustries(LocalDate dataDate, List<StockDailyQuote> quotes,
                                                           Map<String, String> industryOf)
     {
+        String dataDateStr = dataDate.toString();
         Map<String, Double> cum = new HashMap<>();
         for (StockDailyQuote q : quotes)
         {
-            if (q.getStockCode() == null)
+            if (q.getStockCode() == null || q.getTradeDate() == null)
+            {
+                continue;
+            }
+            String d = new java.sql.Date(q.getTradeDate().getTime()).toLocalDate().toString();
+            if (!d.equals(dataDateStr))
             {
                 continue;
             }
