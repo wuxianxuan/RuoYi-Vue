@@ -149,6 +149,9 @@ public class Stock extends BaseEntity
     /** 最近一次涨停日期上限（非持久化，筛选参数） */
     private String lastLimitUpEndDate;
 
+    /** 仅沪深主板（非持久化，筛选参数：排除北交所/创业板/科创板/ST） */
+    private Boolean mainBoardOnly;
+
     public void setId(Long id)
     {
         this.id = id;
@@ -347,6 +350,9 @@ public class Stock extends BaseEntity
 
     public String getLastLimitUpEndDate() { return lastLimitUpEndDate; }
     public void setLastLimitUpEndDate(String lastLimitUpEndDate) { this.lastLimitUpEndDate = lastLimitUpEndDate; }
+
+    public Boolean getMainBoardOnly() { return mainBoardOnly; }
+    public void setMainBoardOnly(Boolean mainBoardOnly) { this.mainBoardOnly = mainBoardOnly; }
 
     @Override
     public String toString() {
