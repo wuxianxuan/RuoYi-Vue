@@ -28,7 +28,11 @@
     </delete>
 
     <select id="selectByDate" resultType="StockPick">
-        select * from stock_pick where trade_date = #{tradeDate} order by rank_no asc
+        select id, trade_date as tradeDate, stock_code as stockCode, stock_name as stockName,
+               plate_name as plateName, signal_type as signalType, strength_score as strengthScore,
+               stop_price as stopPrice, reason, rank_no as rankNo,
+               create_time as createTime, update_time as updateTime
+        from stock_pick where trade_date = #{tradeDate} order by rank_no asc
     </select>
 
     <select id="selectLatestDate" resultType="java.util.Date">
