@@ -120,10 +120,12 @@ public class StockCycleServiceImpl implements IStockCycleService
         return stockCycleMapper.selectIndustriesByDate(style.getTradeDate());
     }
 
-    /** 风格轮动：近 N 日「小盘-大盘」「成长-价值」累计相对强弱 */
+    /** 风格：当天「小盘-大盘」「成长-价值」相对强弱（感知当天市场偏好，不做跨日预测） */
     private StockStyleRotation computeStyle(LocalDate dataDate, List<StockDailyQuote> quotes)
     {
-        Map<String, List<StockDailyQuote>> byDate = new HashMap<>();
+        String dataDateStr = dataDate.toString();
+        double largeSum = 0, largeN = 0, smallSum = 0, smallN = 0;
+        double valueSum = 0, valueN = 0, growthSum = 0, growthN = 0;
         for (StockDailyQuote q : quotes)
         {
             if (q.getTradeDate() == null)
@@ -131,44 +133,36 @@ public class StockCycleServiceImpl implements IStockCycleService
                 continue;
             }
             String d = new java.sql.Date(q.getTradeDate().getTime()).toLocalDate().toString();
-            byDate.computeIfAbsent(d, k -> new ArrayList<>()).add(q);
-        }
-
-        double sizeRS = 0;
-        double valueRS = 0;
-        for (List<StockDailyQuote> dayQuotes : byDate.values())
-        {
-            double largeSum = 0, largeN = 0, smallSum = 0, smallN = 0;
-            double valueSum = 0, valueN = 0, growthSum = 0, growthN = 0;
-            for (StockDailyQuote q : dayQuotes)
+            if (!d.equals(dataDateStr))
             {
-                double chg = q.getChangeRate() == null ? 0 : q.getChangeRate().doubleValue();
-                double cap = q.getCircMarketCap() == null ? 0 : q.getCircMarketCap().doubleValue() / 100000000.0; // 流通市值 元→亿
-                double pe = q.getPeRatio() == null ? 0 : q.getPeRatio().doubleValue();
-                if (cap >= largeCap)
-                {
-                    largeSum += chg;
-                    largeN++;
-                }
-                else if (cap < smallCap)
-                {
-                    smallSum += chg;
-                    smallN++;
-                }
-                if (pe > 0 && pe < valuePe)
-                {
-                    valueSum += chg;
-                    valueN++;
-                }
-                else if (pe > growthPe)
-                {
-                    growthSum += chg;
-                    growthN++;
-                }
+                continue;
             }
-            sizeRS += (smallN > 0 ? smallSum / smallN : 0) - (largeN > 0 ? largeSum / largeN : 0);
-            valueRS += (growthN > 0 ? growthSum / growthN : 0) - (valueN > 0 ? valueSum / valueN : 0);
+            double chg = q.getChangeRate() == null ? 0 : q.getChangeRate().doubleValue();
+            double cap = q.getCircMarketCap() == null ? 0 : q.getCircMarketCap().doubleValue() / 100000000.0; // 流通市值 元→亿
+            double pe = q.getPeRatio() == null ? 0 : q.getPeRatio().doubleValue();
+            if (cap >= largeCap)
+            {
+                largeSum += chg;
+                largeN++;
+            }
+            else if (cap < smallCap)
+            {
+                smallSum += chg;
+                smallN++;
+            }
+            if (pe > 0 && pe < valuePe)
+            {
+                valueSum += chg;
+                valueN++;
+            }
+            else if (pe > growthPe)
+            {
+                growthSum += chg;
+                growthN++;
+            }
         }
+        double sizeRS = (smallN > 0 ? smallSum / smallN : 0) - (largeN > 0 ? largeSum / largeN : 0);
+        double valueRS = (growthN > 0 ? growthSum / growthN : 0) - (valueN > 0 ? valueSum / valueN : 0);
 
         StockStyleRotation s = new StockStyleRotation();
         s.setTradeDate(java.sql.Date.valueOf(dataDate));
@@ -176,7 +170,7 @@ public class StockCycleServiceImpl implements IStockCycleService
         s.setSizeRs(BigDecimal.valueOf(sizeRS).setScale(4, RoundingMode.HALF_UP));
         s.setValueStyle(valueRS >= 0 ? "成长" : "价值");
         s.setValueRs(BigDecimal.valueOf(valueRS).setScale(4, RoundingMode.HALF_UP));
-        s.setReason(String.format("近%d日 小盘-大盘累计 %.2f%%；成长-价值累计 %.2f%%", windowDays, sizeRS, valueRS));
+        s.setReason(String.format("当天 小盘-大盘 %.2f%%；成长-价值 %.2f%%", sizeRS, valueRS));
         return s;
     }
 
