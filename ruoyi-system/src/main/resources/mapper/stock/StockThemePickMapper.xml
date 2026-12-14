@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.ruoyi.system.mapper.StockThemePickMapper">
+
+    <select id="selectThemePick" resultType="StockThemePick">
+        select secu_code as secuCode,
+               max(secu_name) as secuName,
+               count(*) as limitUpCount,
+               max(case when up_num is null or up_num = '' then 1
+                        else cast(substring_index(substring_index(up_num, '板', 1), '天', -1) as unsigned)
+                   end) as maxBoard,
+               max(case when up_num is null or up_num = '' then 0
+                        else cast(substring_index(substring_index(up_num, '板', 1), '天', -1) as unsigned)
+                             / cast(substring_index(up_num, '天', 1) as unsigned)
+                   end) as maxDensity,
+               sum(case when trade_date &gt;= date_sub((select max(trade_date) from stock_limit_up_record), interval #{days} day)
+                        then 1 else 0 end) as recentCount,
+               max(trade_date) as lastLimitUpDate,
+               sum(case when trade_date = (select max(trade_date) from stock_limit_up_record) then 1 else 0 end) as todayUp,
+               max(cmc) as cmc,
+               group_concat(distinct up_tags order by up_tags separator '/') as upTags
+        from stock_limit_up_record
+        where plate_secu_name like concat('%', #{plateName}, '%')
+        group by secu_code
+        order by limitUpCount desc, lastLimitUpDate desc
+    </select>
+
+</mapper>
