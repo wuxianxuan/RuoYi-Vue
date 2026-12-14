@@ -52,3 +52,5 @@ tools/kline.csv
 tools/industry_sw.csv
 tools/industry_map.csv
 tools/style_data.csv
+
+tools/sim_*.csv
