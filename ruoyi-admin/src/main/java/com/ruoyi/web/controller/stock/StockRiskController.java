@@ -8,9 +8,12 @@ import com.ruoyi.system.service.IStockRiskCheckService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+
+import java.util.List;
 
 /**
  * 股票排雷Controller
@@ -60,5 +63,15 @@ public class StockRiskController extends BaseController
     {
         int count = stockRiskCheckService.check(groupName, java.time.LocalDate.now());
         return success("已检查 " + count + " 只");
+    }
+
+    /**
+     * TXT 导入排雷：按代码列表逐只检查（结果不写入分组表）
+     */
+    @Log(title = "股票排雷", businessType = BusinessType.OTHER)
+    @PostMapping("/checkTxt")
+    public AjaxResult checkTxt(@RequestBody List<String> codes)
+    {
+        return success(stockRiskCheckService.checkTxt(codes, java.time.LocalDate.now()));
     }
 }

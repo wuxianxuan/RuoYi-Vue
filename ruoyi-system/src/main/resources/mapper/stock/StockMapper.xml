@@ -9,7 +9,6 @@
         <result property="stockCode"    column="stock_code"    />
         <result property="stockName"    column="stock_name"    />
         <result property="market"    column="market"    />
-        <result property="industry"  column="industry"  />
         <result property="peRatio"       column="pe_ratio"            />
         <result property="circMarketCap"  column="circ_market_cap"    />
         <result property="currentPrice"    column="current_price"      />
@@ -34,7 +33,7 @@
     </resultMap>
 
     <sql id="selectStockVo">
-        select id, stock_code, stock_name, market, industry,
+        select id, stock_code, stock_name, market,
                pe_ratio, circ_market_cap,
                current_price, change_rate, price_change, speed,
                turnover_rate, volume_ratio, amplitude,
@@ -45,7 +44,7 @@
     </sql>
 
     <select id="selectStockList" parameterType="Stock" resultMap="StockResult">
-        select s.id, s.stock_code, s.stock_name, s.market, s.industry,
+        select s.id, s.stock_code, s.stock_name, s.market,
         s.pe_ratio, s.circ_market_cap,
         s.current_price, s.change_rate, s.price_change, s.speed,
         s.turnover_rate, s.volume_ratio, s.amplitude,
@@ -74,7 +73,6 @@
                 )
             </if>
             <if test="market != null  and market != ''"> and s.market = #{market}</if>
-            <if test="industry != null  and industry != ''"> and s.industry = #{industry}</if>
             <if test="lastLimitUpStartDate != null and lastLimitUpStartDate != ''">
                 and s.last_limit_up_date &gt;= #{lastLimitUpStartDate}
             </if>
@@ -258,17 +256,16 @@
 
     <insert id="batchInsertStockIdentity" parameterType="java.util.List">
         insert into stock (
-            stock_code, stock_name, market, industry,
+            stock_code, stock_name, market,
             create_by, create_time, update_by, update_time
         ) values
         <foreach collection="list" item="item" separator=",">
-            (#{item.stockCode}, #{item.stockName}, #{item.market}, #{item.industry},
+            (#{item.stockCode}, #{item.stockName}, #{item.market},
              'system', sysdate(), 'system', sysdate())
         </foreach>
         on duplicate key update
             stock_name = values(stock_name),
             market = values(market),
-            industry = values(industry),
             update_time = sysdate()
     </insert>
 
@@ -347,6 +344,14 @@
     <select id="selectNamesByCodes" resultType="java.util.HashMap">
         select stock_code as stockCode, stock_name as stockName
         from stock where stock_code in
+        <foreach collection="codes" item="code" open="(" separator="," close=")">
+            #{code}
+        </foreach>
+    </select>
+
+    <select id="selectStocksByCodes" resultMap="StockResult">
+        <include refid="selectStockVo"/>
+        where stock_code in
         <foreach collection="codes" item="code" open="(" separator="," close=")">
             #{code}
         </foreach>

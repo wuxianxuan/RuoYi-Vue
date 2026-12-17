@@ -1,17 +1,16 @@
 package com.ruoyi.system.service;
 
-import com.ruoyi.system.domain.stock.StockHotStock;
+import com.ruoyi.system.domain.stock.StockPlateTimeline;
 
 import java.time.LocalDate;
-import java.util.List;
 
 /**
- * 涨停热门 Service（仅供主线情绪页「涨停股」下钻）。
+ * 主线题材 Service（题材热度）。
  */
 public interface IStockHotService
 {
     /**
-     * 板块 + 时间范围内的涨停股
+     * 窗口内各题材的每日涨停家数时间线（热力图数据）
      */
-    List<StockHotStock> selectHotStocks(String plateName, LocalDate start, LocalDate end);
+    StockPlateTimeline selectPlateTimeline(LocalDate start, LocalDate end);
 }

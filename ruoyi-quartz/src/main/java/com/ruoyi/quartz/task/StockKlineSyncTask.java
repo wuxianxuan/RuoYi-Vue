@@ -3,6 +3,7 @@ package com.ruoyi.quartz.task;
 import com.ruoyi.system.domain.stock.Stock;
 import com.ruoyi.system.mapper.StockMapper;
 import com.ruoyi.system.service.IStockKlineService;
+import com.ruoyi.system.service.IStockMarketBreadthService;
 import com.ruoyi.system.service.IStockQuoteSyncService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -18,8 +19,7 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * 股票数据同步任务：每日行情快照 + 日K（只做数据拉取，不含盘后分析）。
- * 盘后分析（市场宽度/环境档位/周期）已拆到 stockPostCloseAnalysisTask。
+ * 股票数据同步任务：每日行情快照 + 日K + 市场宽度。
  * 调用目标字符串: stockKlineSyncTask.syncKline()
  * 建议 cron: 0 30 15 * * ?（交易日下午3:30）
  *
@@ -38,6 +38,9 @@ public class StockKlineSyncTask
 
     @Autowired
     private IStockQuoteSyncService stockQuoteSyncService;
+
+    @Autowired
+    private IStockMarketBreadthService stockMarketBreadthService;
 
     @Autowired
     @Qualifier("threadPoolTaskExecutor")
@@ -78,9 +81,9 @@ public class StockKlineSyncTask
 
         log.info("开始同步股票K线数据: 日期范围={} ~ {}, K线类型={}", startDate, endDate, klineType);
 
-        // 步骤 1/2：每日行情快照（腾讯批量接口，覆盖沪/深/北）
+        // 步骤 1/3：每日行情快照（腾讯批量接口，覆盖沪/深/北）
         // 与K线解耦：行情失败不影响日K同步
-        log.info("---------- 步骤 1/2：每日行情快照 ----------");
+        log.info("---------- 步骤 1/3：每日行情快照 ----------");
         try
         {
             stockQuoteSyncService.syncDailyQuote();
@@ -90,8 +93,8 @@ public class StockKlineSyncTask
             log.error("每日行情快照同步失败（不影响后续K线）", e);
         }
 
-        // 步骤 2/2：日K
-        log.info("---------- 步骤 2/2：日K同步 ----------");
+        // 步骤 2/3：日K
+        log.info("---------- 步骤 2/3：日K同步 ----------");
         try
         {
             List<Stock> stocks = stockMapper.selectStocksByMarkets(java.util.Arrays.asList("SH", "SZ"));
@@ -147,6 +150,17 @@ public class StockKlineSyncTask
         catch (Exception e)
         {
             log.error("K线同步任务执行异常", e);
+        }
+
+        // 步骤 3/3：市场宽度（上涨/下跌家数与比值，供走势弹窗/攻防分组脚本使用）
+        log.info("---------- 步骤 3/3：市场宽度 ----------");
+        try
+        {
+            stockMarketBreadthService.calculateAndSaveLatest();
+        }
+        catch (Exception e)
+        {
+            log.error("市场宽度统计失败（不影响其他步骤）", e);
         }
     }
 

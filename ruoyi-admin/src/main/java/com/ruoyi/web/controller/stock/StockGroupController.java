@@ -156,6 +156,17 @@ public class StockGroupController extends BaseController
     }
 
     /**
+     * 一键清空分组下的全部股票
+     */
+    @Log(title = "股票分组", businessType = BusinessType.UPDATE)
+    @DeleteMapping("/{id}/stocks/all")
+    public AjaxResult clearStocks(@PathVariable Long id)
+    {
+        int count = stockGroupService.clearGroupStocks(id);
+        return success("已清空 " + count + " 只股票");
+    }
+
+    /**
      * 查询不在该分组的股票（用于新增弹窗）
      */
     @GetMapping("/{id}/stocks/exclude")

@@ -10,7 +10,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 题材选股 Controller（按财联社历史涨停数据统计维度）。
+ * 题材选股 Controller。
  */
 @RestController
 @RequestMapping("/stock/theme")
@@ -20,12 +20,11 @@ public class StockThemePickController extends BaseController
     private IStockThemePickService stockThemePickService;
 
     /**
-     * 题材选股：plateName=电力&days=20
+     * 题材选股：plateName=机器人概念
      */
     @GetMapping("/pick")
-    public AjaxResult pick(@RequestParam String plateName,
-                           @RequestParam(defaultValue = "20") int days)
+    public AjaxResult pick(@RequestParam String plateName)
     {
-        return success(stockThemePickService.pick(plateName, days));
+        return success(stockThemePickService.pick(plateName));
     }
 }

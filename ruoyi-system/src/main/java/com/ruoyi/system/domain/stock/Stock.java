@@ -40,9 +40,6 @@ public class Stock extends BaseEntity
     @Excel(name = "板块", sort = 5)
     private String plateName;
 
-    /** 东财行业 */
-    private String industry;
-
     /** 所属分组名称列表（非持久化，联表 stock_group_stock 填充） */
     private List<String> groupNames;
 
@@ -209,9 +206,6 @@ public class Stock extends BaseEntity
     }
 
     public void setPlateName(String plateName) { this.plateName = plateName; }
-
-    public void setIndustry(String industry) { this.industry = industry; }
-    public String getIndustry() { return industry; }
 
     public void setPeRatio(BigDecimal peRatio)
     {

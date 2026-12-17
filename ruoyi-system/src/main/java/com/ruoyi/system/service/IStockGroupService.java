@@ -45,6 +45,11 @@ public interface IStockGroupService {
     public int deleteGroupStocks(Long groupId, String[] stockCodes);
 
     /**
+     * 清空分组下的全部股票（含手工成员）
+     */
+    public int clearGroupStocks(Long groupId);
+
+    /**
      * 从 TXT/SEL 解析出的股票代码导入分组：自动去重、跳过不存在/已存在，返回统计。
      */
     public Map<String, Object> importGroupStocks(Long groupId, String[] stockCodes);

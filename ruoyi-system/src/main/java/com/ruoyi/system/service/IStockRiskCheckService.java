@@ -24,6 +24,12 @@ public interface IStockRiskCheckService
     int check(String groupName, LocalDate checkDate);
 
     /**
+     * 按导入的股票代码列表跑排雷（不写入分组结果表）。
+     * 返回 { total, rows, unknown }：rows 为检查结果，unknown 为未找到的代码。
+     */
+    Map<String, Object> checkTxt(List<String> codes, LocalDate checkDate);
+
+    /**
      * 某分组最近一次排雷结果
      */
     List<StockRiskCheck> selectLatest(String groupName);

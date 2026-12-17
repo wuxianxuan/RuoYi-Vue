@@ -100,7 +100,6 @@ public class EastmoneyStockListDataSource
                 stock.setStockCode(code);
                 stock.setStockName(name);
                 stock.setMarket(inferMarket(code));
-                stock.setIndustry(text(item, "f100"));
                 result.add(stock);
             }
 

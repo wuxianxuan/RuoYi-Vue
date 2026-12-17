@@ -6,6 +6,7 @@ import com.ruoyi.system.datasource.EastmoneyRiskDataSource;
 import com.ruoyi.system.datasource.TencentQuoteDataSource;
 import com.ruoyi.system.domain.stock.*;
 import com.ruoyi.system.mapper.StockLockupScheduleMapper;
+import com.ruoyi.system.mapper.StockMapper;
 import com.ruoyi.system.mapper.StockRiskCheckMapper;
 import com.ruoyi.system.service.IStockGroupService;
 import com.ruoyi.system.service.IStockRiskCheckService;
@@ -49,6 +50,9 @@ public class StockRiskCheckServiceImpl implements IStockRiskCheckService
 
     @Autowired
     private StockRiskCheckMapper riskCheckMapper;
+
+    @Autowired
+    private StockMapper stockMapper;
 
     @Autowired
     private EastmoneyRiskDataSource riskDataSource;
@@ -252,6 +256,124 @@ public class StockRiskCheckServiceImpl implements IStockRiskCheckService
         {
             progressRunning = false;
         }
+    }
+
+    @Override
+    public Map<String, Object> checkTxt(List<String> rawCodes, LocalDate checkDate)
+    {
+        Map<String, Object> result = new LinkedHashMap<>();
+        List<String> codes = normalizeCodes(rawCodes);
+        result.put("total", codes.size());
+        List<StockRiskCheck> rows = new ArrayList<>();
+        List<String> unknown = new ArrayList<>();
+        result.put("rows", rows);
+        result.put("unknown", unknown);
+        if (codes.isEmpty())
+        {
+            return result;
+        }
+
+        Map<String, Stock> stockMap = new HashMap<>();
+        List<Stock> found = stockMapper.selectStocksByCodes(codes);
+        if (found != null)
+        {
+            for (Stock s : found)
+            {
+                stockMap.put(s.getStockCode(), s);
+            }
+        }
+
+        List<Stock> stocks = new ArrayList<>();
+        for (String code : codes)
+        {
+            Stock s = stockMap.get(code);
+            if (s == null)
+            {
+                unknown.add(code);
+            }
+            else
+            {
+                stocks.add(s);
+            }
+        }
+        if (stocks.isEmpty())
+        {
+            return result;
+        }
+
+        Map<String, StockQuoteSnapshot> quoteMap = loadQuotes(stocks);
+        Map<String, List<StockLockupSchedule>> liftMap = loadLifts(stocks, checkDate);
+
+        progressRunning = true;
+        progressTotal = stocks.size();
+        progressChecked = 0;
+        progressCurrentStock = "";
+        try
+        {
+            int done = 0;
+            for (Stock stock : stocks)
+            {
+                progressCurrentStock = stock.getStockCode() + " " + stock.getStockName();
+                try
+                {
+                    rows.add(evaluate("TXT导入", stock, checkDate, quoteMap.get(stock.getStockCode()),
+                            liftMap.getOrDefault(stock.getStockCode(), Collections.emptyList())));
+                }
+                catch (Exception e)
+                {
+                    log.error("TXT排雷失败: {} {}, err={}", stock.getStockCode(), stock.getStockName(),
+                            e.getMessage(), e);
+                    StockRiskCheck err = new StockRiskCheck();
+                    err.setCheckDate(toDate(checkDate));
+                    err.setGroupName("TXT导入");
+                    err.setStockCode(stock.getStockCode());
+                    err.setStockName(stock.getStockName());
+                    err.setRiskLevel("?");
+                    err.setAction("检查失败");
+                    err.setSummary("排雷异常：" + e.getMessage());
+                    err.setHitJson("[]");
+                    err.setIgnoredJson("[]");
+                    rows.add(err);
+                }
+                done++;
+                progressChecked = done;
+            }
+            log.info("TXT排雷完成：导入 {} 只，检查 {} 只，未找到 {} 只", codes.size(), rows.size(), unknown.size());
+            return result;
+        }
+        finally
+        {
+            progressRunning = false;
+        }
+    }
+
+    /**
+     * 代码规范化：去空格、去 SH/SZ/BJ 前后缀，去重保序
+     */
+    private List<String> normalizeCodes(List<String> rawCodes)
+    {
+        Set<String> seen = new LinkedHashSet<>();
+        if (rawCodes != null)
+        {
+            for (String raw : rawCodes)
+            {
+                if (raw == null)
+                {
+                    continue;
+                }
+                String s = raw.trim().toUpperCase();
+                if (s.isEmpty())
+                {
+                    continue;
+                }
+                s = s.replaceAll("^(SH|SZ|BJ)", "").replaceAll("\\.(SH|SZ|BJ)$", "");
+                if (s.matches("\\d{6}"))
+                {
+                    seen.add(s);
+                }
+            }
+        }
+        return new ArrayList<>(seen);
     }
 
     @Override

@@ -4,27 +4,93 @@
         "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.ruoyi.system.mapper.StockThemePickMapper">
 
+    <select id="selectLatestTradeDate" resultType="java.util.Date">
+        select max(trade_time) from stock_kline where kline_type = 'D'
+    </select>
+
     <select id="selectThemePick" resultType="StockThemePick">
-        select secu_code as secuCode,
-               max(secu_name) as secuName,
-               count(*) as limitUpCount,
-               max(case when up_num is null or up_num = '' then 1
-                        else cast(substring_index(substring_index(up_num, '板', 1), '天', -1) as unsigned)
-                   end) as maxBoard,
-               max(case when up_num is null or up_num = '' then 0
-                        else cast(substring_index(substring_index(up_num, '板', 1), '天', -1) as unsigned)
-                             / cast(substring_index(up_num, '天', 1) as unsigned)
-                   end) as maxDensity,
-               sum(case when trade_date &gt;= date_sub((select max(trade_date) from stock_limit_up_record), interval #{days} day)
-                        then 1 else 0 end) as recentCount,
-               max(trade_date) as lastLimitUpDate,
-               sum(case when trade_date = (select max(trade_date) from stock_limit_up_record) then 1 else 0 end) as todayUp,
-               max(cmc) as cmc,
-               group_concat(distinct up_tags order by up_tags separator '/') as upTags
-        from stock_limit_up_record
-        where plate_secu_name like concat('%', #{plateName}, '%')
-        group by secu_code
-        order by limitUpCount desc, lastLimitUpDate desc
+        with latest_members as (
+            <!-- 题材归属：该股最近一次涨停的板块必须是该题材 -->
+            select distinct r.secu_code as secu_code
+            from stock_limit_up_record r
+            join stock s on s.stock_code = r.secu_code
+                and s.last_limit_up_date = r.trade_date
+            where r.plate_secu_name like concat('%', #{plateName}, '%')
+        ),
+        theme as (
+            select r.secu_code as secu_code,
+                   count(distinct r.trade_date) as limitUpCount,
+                   group_concat(distinct r.up_tags order by r.up_tags separator '/') as upTags
+            from stock_limit_up_record r
+            join latest_members lm on lm.secu_code = r.secu_code
+            where r.plate_secu_name like concat('%', #{plateName}, '%')
+            group by r.secu_code
+        ),
+        base as (
+            select s.stock_code,
+                   s.stock_name,
+                   s.last_limit_up_date,
+                   s.change_rate,
+                   s.circ_market_cap,
+                   k1.close_price as base_close,
+                   k2.close_price as today_close,
+                   round((k2.close_price / k1.close_price - 1) * 100, 2) as gainPct,
+                   t.limitUpCount,
+                   t.upTags
+            from stock s
+            join theme t on t.secu_code = s.stock_code
+            join stock_kline k1 on k1.stock_code = s.stock_code
+                and k1.kline_type = 'D'
+                and k1.trade_time = s.last_limit_up_date
+            join stock_kline k2 on k2.stock_code = s.stock_code
+                and k2.kline_type = 'D'
+                and k2.trade_time = #{today}
+            where s.last_limit_up_date is not null
+              and s.last_limit_up_date &lt; #{today}
+              and k1.close_price &gt; 0
+              and (k2.close_price / k1.close_price - 1) * 100 between -10 and 10
+        ),
+        series as (
+            select k.stock_code,
+                   k.trade_time,
+                   k.close_price,
+                   lag(k.close_price) over (partition by k.stock_code order by k.trade_time) as prev_close
+            from stock_kline k
+            join base b on b.stock_code = k.stock_code
+            where k.kline_type = 'D'
+              and k.trade_time &gt;= b.last_limit_up_date
+              and k.trade_time &lt;= #{today}
+        ),
+        chg as (
+            select se.stock_code,
+                   (se.close_price / se.prev_close - 1) * 100 as pct
+            from series se
+            join base b2 on b2.stock_code = se.stock_code
+            where se.prev_close &gt; 0
+              and se.trade_time &gt; b2.last_limit_up_date
+        ),
+        mx as (
+            select stock_code,
+                   max(abs(pct)) as maxAbsPct,
+                   count(*) as tradeDays
+            from chg
+            group by stock_code
+        )
+        select b.stock_code as secuCode,
+               b.stock_name as secuName,
+               date_format(b.last_limit_up_date, '%Y-%m-%d') as lastLimitUpDate,
+               b.base_close as baseClose,
+               b.today_close as todayClose,
+               b.gainPct as gainPct,
+               b.change_rate as todayChangeRate,
+               b.circ_market_cap as cmc,
+               b.limitUpCount as limitUpCount,
+               b.upTags as upTags
+        from base b
+        join mx on mx.stock_code = b.stock_code
+        where mx.maxAbsPct &lt;= 5
+          and mx.tradeDays &gt;= #{minGapDays}
+        order by b.last_limit_up_date desc, b.gainPct asc
     </select>
 
 </mapper>

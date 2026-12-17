@@ -69,6 +69,11 @@ public interface StockMapper
     public List<java.util.Map<String, Object>> selectNamesByCodes(@Param("codes") List<String> codes);
 
     /**
+     * 按股票代码批量查询股票
+     */
+    public List<Stock> selectStocksByCodes(@Param("codes") List<String> codes);
+
+    /**
      * 批量更新股票的最新涨停日期（由涨停数据采集任务写入，仅向前不回退）
      *
      * @param stockCodes 当日涨停股票代码列表

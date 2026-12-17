@@ -7,53 +7,68 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.util.Collections;
+import java.util.Date;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * 题材选股实现。
  *
- * 综合分 = 今日涨停×50 + 历史涨停次数×1 + 近N日涨停×5 + 最高连板×3 + 连板密度×10。
- * 分类：A类·爆发核心（今日涨停）、B类·回调埋伏（今日未涨停但历史涨停≥10次）、其余为跟风。
+ * 口径：
+ * 1) 题材归属：该股最近一次涨停的板块必须属于该题材；
+ * 2) 该股上一次涨停日距最新交易日至少间隔 3 个交易日（按该股日K计）；
+ * 3) 从「上一次涨停日收盘」到「最新交易日收盘」，累计涨幅在 -10% ~ +10% 之间；
+ * 4) 期间每日涨跌幅（收盘相对前收）均在 ±5% 以内；
+ * 排序：上一次涨停日期倒序、区间涨幅升序。
  */
 @Service
 public class StockThemePickServiceImpl implements IStockThemePickService
 {
+    /** 上一次涨停日距最新交易日的最小间隔（交易日） */
+    private static final int MIN_GAP_DAYS = 3;
+
     @Autowired
     private StockThemePickMapper stockThemePickMapper;
 
     @Override
-    public List<StockThemePick> pick(String plateName, int days)
+    public List<StockThemePick> pick(String plateName)
     {
         if (plateName == null || plateName.trim().isEmpty())
         {
             return Collections.emptyList();
         }
-        if (days <= 0)
+        Date today = stockThemePickMapper.selectLatestTradeDate();
+        if (today == null)
         {
-            days = 20;
+            return Collections.emptyList();
         }
-        List<StockThemePick> list = stockThemePickMapper.selectThemePick(plateName.trim(), days);
+        List<StockThemePick> list = stockThemePickMapper.selectThemePick(plateName.trim(), today, MIN_GAP_DAYS);
         for (StockThemePick p : list)
         {
-            int maxBoard = p.getMaxBoard() == null ? 1 : p.getMaxBoard();
-            double density = p.getMaxDensity() == null ? 0 : p.getMaxDensity().doubleValue();
-            int todayUp = p.getTodayUp() == null ? 0 : p.getTodayUp();
-            int limitUpCount = p.getLimitUpCount() == null ? 0 : p.getLimitUpCount();
-            int recentCount = p.getRecentCount() == null ? 0 : p.getRecentCount();
-
-            int score = todayUp * 50 + limitUpCount + recentCount * 5 + maxBoard * 3 + (int) Math.round(density * 10);
-            p.setScore(score);
-            p.setCategory(todayUp > 0 ? "A类·爆发核心" : (limitUpCount >= 10 ? "B类·回调埋伏" : "跟风"));
+            p.setUpTags(cleanTags(p.getUpTags()));
         }
-        list.sort((a, b) ->
-        {
-            int c = Integer.compare(b.getScore(), a.getScore());
-            if (c != 0)
-            {
-                return c;
-            }
-            return Integer.compare(b.getLimitUpCount(), a.getLimitUpCount());
-        });
         return list;
+    }
+
+    /**
+     * up_tags 里既有逗号又有斜杠，拆分去重后统一用顿号连接
+     */
+    private String cleanTags(String raw)
+    {
+        if (raw == null || raw.trim().isEmpty())
+        {
+            return null;
+        }
+        Set<String> tags = new LinkedHashSet<>();
+        for (String part : raw.split("[/,]"))
+        {
+            String t = part.trim();
+            if (!t.isEmpty())
+            {
+                tags.add(t);
+            }
+        }
+        return tags.isEmpty() ? null : String.join("、", tags);
     }
 }

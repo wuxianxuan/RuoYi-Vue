@@ -278,6 +278,19 @@ public class StockGroupServiceImpl implements IStockGroupService
     }
 
     @Override
+    @Transactional
+    public int clearGroupStocks(Long groupId)
+    {
+        if (groupId == null || stockGroupMapper.selectGroupById(groupId) == null)
+        {
+            throw new ServiceException("分组不存在");
+        }
+        int rows = stockGroupMapper.deleteGroupStocksByGroupId(groupId);
+        stockGroupMapper.touchGroup(groupId);
+        return rows;
+    }
+
+    @Override
     public List<Stock> selectStocksNotInGroup(Long groupId, Stock stock)
     {
         return stockMapper.selectStocksNotInGroup(groupId, stock);

@@ -235,13 +235,3 @@ stock:
     slippage-rate: 0.001      # 滑点
     time-stop-days: 10        # 时间止损：N 日未创新高
     max-holding-days: 20      # 最大持有交易日
-
-  # 周期层：风格轮动 + 行业景气
-  cycle:
-    window-days: 20          # 观察窗口交易日数
-    large-rank: 300          # 大盘：流通市值排名前 N（≈沪深300）
-    small-rank: 1000         # 小盘：流通市值排名 N 名之后（≈中证1000/2000）
-    value-percentile: 30     # 价值：PE 最低前 30%（低估值）
-    growth-percentile: 70    # 成长：PE 最高后 30%（高估值），即 PE 排名 > 70%
-  recommend:
-    theme-top-n: 5           # 盘中推荐：主线题材榜 Top N
